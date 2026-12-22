@@ -1449,6 +1449,7 @@ private fun ChannelsSection(
     var deadTick by remember { mutableIntStateOf(0) }
     var ordered by remember(allChannels) { mutableStateOf(store.visibleChannels(allChannels)) }
     val accent = LocalAppearance.current.accent
+    val context = LocalContext.current
 
     when (mode) {
         "order" -> {
@@ -1753,6 +1754,7 @@ private fun ChannelsSection(
                 onChange = {
                     hideDead = it
                     store.hideDeadChannels = it
+                    DailyRefresh.schedule(context, store)
                     onChannelPrefsChanged()
                 },
             )

@@ -10,7 +10,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
-/** Refreshes all playlists once a day at the hour the viewer chose. The alarm also fires when the app is closed. */
+/**
+ * Refreshes all playlists once a day at the hour the viewer chose, and tests the dead channel links again
+ * once a day so they come back when they work. The alarm also fires when the app is closed.
+ */
 object DailyRefresh {
     const val ACTION = "app.malayalamtv.DAILY_REFRESH"
 
@@ -20,7 +23,9 @@ object DailyRefresh {
         val alarms = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pending = pendingIntent(app)
         alarms.cancel(pending)
-        if (!store.dailyRefreshOn) return
+        // The timer also runs without the daily refresh option while dead channels wait for a new test.
+        val checkDead = store.languageChosen && store.hideDeadChannels && store.deadChannelUrls().isNotEmpty()
+        if (!store.dailyRefreshOn && !checkDead) return
         val next = nextTrigger(System.currentTimeMillis(), store.dailyRefreshHour)
         // Inexact alarm: it needs no extra permission and still fires when the device sleeps.
         runCatching { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending) }
@@ -54,15 +59,21 @@ class DailyRefreshReceiver : BroadcastReceiver() {
         val store = ChannelStore(app)
         // Sets tomorrow's alarm first, so a failed refresh still keeps the timer going.
         DailyRefresh.schedule(app, store)
-        if (!store.dailyRefreshOn || !store.languageChosen) return
+        if (!store.languageChosen) return
         val result = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 runCatching {
-                    store.refreshAll()
-                    store.checkAliveSaved(force = false)
+                    if (store.dailyRefreshOn) {
+                        store.refreshAll()
+                        store.checkAliveSaved(force = false)
+                    }
+                    // Dead links are tested again every day, also when they were tested less than a day ago.
+                    // Manually hidden channels stay hidden, because only the link status changes.
+                    if (store.hideDeadChannels) store.checkDeadSaved()
                 }
             } finally {
+                DailyRefresh.schedule(app, store)
                 result.finish()
             }
         }

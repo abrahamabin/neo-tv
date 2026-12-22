@@ -209,6 +209,8 @@ fun App() {
             if (loaded.isNotEmpty()) {
                 store.checkAliveSaved(forceCheck)
                 if (allChannels === loaded) channels = store.visibleChannels(loaded)
+                // Arms the daily dead-link test after the link status is known.
+                DailyRefresh.schedule(context, store)
             }
         }
     }

@@ -229,6 +229,16 @@ fun plainChannelName(name: String): String {
 fun isPartTimeChannel(name: String): Boolean =
     name.contains("[not 24/7]", ignoreCase = true)
 
+private val QUALITY_TAG = Regex("""\s*\([^)]*\)\s*$""")
+
+/** The channel name without the quality tag: "Asianet News (1080p)" gives "asianet news". */
+fun baseChannelName(name: String): String {
+    var plain = plainChannelName(name)
+    plain = plain.replace("[not 24/7]", "", ignoreCase = true).trim()
+    plain = QUALITY_TAG.replace(plain, "").trim()
+    return plain.lowercase()
+}
+
 /** A row that only separates the list ("##### SPORTS #####", "------"), not a channel. */
 fun isSeparatorName(name: String): Boolean {
     val t = name.trim()

@@ -35,6 +35,61 @@ val LANGUAGES = listOf(
     LanguageOption("Urdu", "https://iptv-org.github.io/iptv/languages/urd.m3u"),
 )
 
+/**
+ * The default channel order for the Malayalam language. These channels come first in this order.
+ * All other channels stay after them in playlist order, also when a dead channel comes back.
+ */
+val MALAYALAM_ORDER = listOf(
+    "Asianet News",
+    "Manorama News",
+    "Reporter TV",
+    "24 News",
+    "Mathrubhumi News",
+    "News18 Kerala",
+    "Big TV 24x7",
+    "News Malayalam 24x7",
+    "Raj News Malayalam",
+    "Media One",
+    "Asianet Movies",
+    "Asianet Middle East",
+    "Kerala Vision",
+    "Asianet Cinema",
+    "Mazhavil Manorama HD",
+    "Asianet HD",
+    "Sun Surya HD",
+    "Flowers TV USA",
+    "Wayanad Vision Movies",
+    "Wayanad Vision Plus",
+    "UTV HD 24x7",
+    "Kerala Today TV",
+    "UTV Palakkad",
+    "NTV UAE HD",
+    "Safari TV",
+    "Malabar Channel Live",
+    "Vision",
+    "Pulari TV",
+    "Raj Musix Malayalam",
+    "Jeevan TV",
+    "Janam TV",
+    "City Vision Kannur",
+    "KCN Kasargod",
+    "Shalom",
+    "Shalom Global",
+    "Goodness TV",
+    "Harvest TV",
+    "Harvest TV Keralam",
+    "Pravasi Channel",
+    "C Malayalam TV",
+    "City Channel HD",
+    "South Vision",
+    "MTA7 Asia",
+    "AJ Net News",
+    "Mazhavil Manorama",
+    "CCV",
+    "Swantham",
+    "Potta-Divine TV USA",
+)
+
 /** One playlist the app loads. [forceGroup] puts every channel into that category. [local] is a file on the device. */
 data class Playlist(
     val id: String,
@@ -830,6 +885,14 @@ class ChannelStore(context: Context) {
                 val pos = order.withIndex().associate { it.value to it.index }
                 shown.sortedBy { pos[it.first] ?: Int.MAX_VALUE }
             }
+            chosenLanguage == "Malayalam" -> {
+                // Malayalam has its own order. The sort is stable, so other channels keep playlist order.
+                val rank = MALAYALAM_ORDER.withIndex().associate { (index, name) -> name.lowercase() to index }
+                shown.sortedBy { entry ->
+                    val name = entry.second.originalName ?: entry.second.name
+                    rank[baseChannelName(name)] ?: Int.MAX_VALUE
+                }
+            }
             else -> shown
         }
         return sorted.map { it.second }
@@ -1152,6 +1215,28 @@ class ChannelStore(context: Context) {
         try {
             val channels = cachedAll()
             if (channels.isNotEmpty()) runCatching { checkAlive(channels, force) }
+        } finally {
+            aliveCheckLock.unlock()
+        }
+    }
+
+    /**
+     * Tests only the channels marked dead. A link that answers again is marked working, so the channel
+     * shows in the list again at its place. Hidden channels chosen by the viewer stay hidden.
+     */
+    suspend fun checkDeadSaved() = withContext(Dispatchers.IO) {
+        if (!aliveCheckLock.tryLock()) return@withContext
+        try {
+            val dead = deadChannelUrls()
+            if (dead.isEmpty()) return@withContext
+            val all = cachedAll()
+            val channels = all.filter { it.url in dead }
+            if (channels.isEmpty()) {
+                // These dead links are not in the playlists any more, so they need no more tests.
+                if (all.isNotEmpty()) markDeadChannelsWorking()
+                return@withContext
+            }
+            runCatching { checkAlive(channels, force = true) }
         } finally {
             aliveCheckLock.unlock()
         }
