@@ -123,7 +123,7 @@ class ChannelStore(context: Context) {
 
     /** True after the viewer picked a language on the first open. */
     var languageChosen: Boolean
-        get() = prefs.getBoolean(KEY_LANGUAGE_CHOSEN, false)
+        get() = prefs.getBoolean(KEY_LANGUAGE_CHOSEN, true)
         set(value) {
             prefs.edit().putBoolean(KEY_LANGUAGE_CHOSEN, value).apply()
         }
@@ -172,13 +172,13 @@ class ChannelStore(context: Context) {
 
     /** 0 = Fit, 1 = Fill, 2 = Zoom. */
     var defaultAspect: Int
-        get() = prefs.getInt(KEY_ASPECT, 0)
+        get() = prefs.getInt(KEY_ASPECT, 1)
         set(value) {
             prefs.edit().putInt(KEY_ASPECT, value).apply()
         }
 
     var resumeLastChannel: Boolean
-        get() = prefs.getBoolean(KEY_RESUME, false)
+        get() = prefs.getBoolean(KEY_RESUME, true)
         set(value) {
             prefs.edit().putBoolean(KEY_RESUME, value).apply()
         }
@@ -204,13 +204,13 @@ class ChannelStore(context: Context) {
         }
 
     var accentIndex: Int
-        get() = prefs.getInt(KEY_ACCENT, 0)
+        get() = prefs.getInt(KEY_ACCENT, 6)
         set(value) {
             prefs.edit().putInt(KEY_ACCENT, value).apply()
         }
 
     var backgroundIndex: Int
-        get() = prefs.getInt(KEY_BACKGROUND, 0)
+        get() = prefs.getInt(KEY_BACKGROUND, 9)
         set(value) {
             prefs.edit().putInt(KEY_BACKGROUND, value).apply()
         }
@@ -230,14 +230,14 @@ class ChannelStore(context: Context) {
 
     /** 0 = Small, 1 = Medium, 2 = Large, 3 = Very large. */
     var bufferPreset: Int
-        get() = prefs.getInt(KEY_BUFFER, 2)
+        get() = prefs.getInt(KEY_BUFFER, 0)
         set(value) {
             prefs.edit().putInt(KEY_BUFFER, value).apply()
         }
 
     /** True after the app measured the network speed once and picked a buffer size for it. */
     var bufferAutoSetDone: Boolean
-        get() = prefs.getBoolean(KEY_BUFFER_AUTO_SET, false)
+        get() = prefs.getBoolean(KEY_BUFFER_AUTO_SET, true)
         set(value) {
             prefs.edit().putBoolean(KEY_BUFFER_AUTO_SET, value).apply()
         }
@@ -563,7 +563,7 @@ class ChannelStore(context: Context) {
 
     /** True: subtitles start on when the channel's sound is English. */
     var englishSubtitles: Boolean
-        get() = prefs.getBoolean(KEY_ENGLISH_SUBS, true)
+        get() = prefs.getBoolean(KEY_ENGLISH_SUBS, false)
         set(value) {
             prefs.edit().putBoolean(KEY_ENGLISH_SUBS, value).apply()
         }
@@ -704,7 +704,7 @@ class ChannelStore(context: Context) {
 
     /** Seconds the player controls stay before they hide. */
     var bannerTimeoutSeconds: Int
-        get() = prefs.getInt(KEY_BANNER_TIMEOUT, 5)
+        get() = prefs.getInt(KEY_BANNER_TIMEOUT, 3)
         set(value) {
             prefs.edit().putInt(KEY_BANNER_TIMEOUT, value).apply()
         }
@@ -729,7 +729,7 @@ class ChannelStore(context: Context) {
 
     /** True: refresh all playlists once a day at [dailyRefreshHour], even when the app is closed. */
     var dailyRefreshOn: Boolean
-        get() = prefs.getBoolean(KEY_DAILY_REFRESH_ON, false)
+        get() = prefs.getBoolean(KEY_DAILY_REFRESH_ON, true)
         set(value) {
             prefs.edit().putBoolean(KEY_DAILY_REFRESH_ON, value).apply()
         }
