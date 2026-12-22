@@ -61,6 +61,7 @@ val MALAYALAM_ORDER = listOf(
     "Kairali Arabia",
     "Kairali TV",
     "Kairali We",
+    "Amrita TV",
     "Kappa TV",
     "Wayanad Vision Movies",
     "Wayanad Vision Plus",
