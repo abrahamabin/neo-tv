@@ -7,8 +7,6 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.util.Rational
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -41,7 +39,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -82,7 +79,6 @@ import app.malayalamtv.ui.SettingsScreen
 import app.malayalamtv.ui.glass
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.io.File
 
 private val FONT_SCALES = listOf(0.9f, 1.0f, 1.15f, 1.3f)
 
@@ -147,10 +143,7 @@ fun App() {
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateChecking by remember { mutableStateOf(false) }
     var updateMessage by remember { mutableStateOf<String?>(null) }
-    var updateProgress by remember { mutableStateOf<Int?>(null) }
     var updateError by remember { mutableStateOf<String?>(null) }
-    var updateWaitingPermission by remember { mutableStateOf(false) }
-    var pendingApk by remember { mutableStateOf<File?>(null) }
     val touchDevice = remember {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
     }
@@ -228,35 +221,13 @@ fun App() {
         }
     }
 
-    fun installDownloaded(apk: File) {
-        runCatching { Updates.install(context, apk) }
-            .onFailure { updateError = "Could not open the installer." }
-    }
-
+    // The update opens in the browser. The app does not install apps itself.
     fun startUpdate(info: UpdateInfo) {
-        if (updateProgress != null) return
         updateError = null
-        updateWaitingPermission = false
-        updateProgress = 0
-        val main = Handler(Looper.getMainLooper())
-        scope.launch {
-            val result = runCatching {
-                Updates.download(context, info) { percent -> main.post { updateProgress = percent } }
-            }
-            updateProgress = null
-            val file = result.getOrNull()
-            if (file == null) {
-                updateError = "Could not download the update. Check the internet connection."
-                return@launch
-            }
-            pendingApk = file
-            if (Updates.canInstall(context)) {
-                updateInfo = null
-                installDownloaded(file)
-            } else {
-                updateWaitingPermission = true
-                Updates.openInstallPermission(context)
-            }
+        if (Updates.openDownload(context, info)) {
+            updateInfo = null
+        } else {
+            updateError = "Could not open the browser. Download the APK from the GitHub release page."
         }
     }
 
@@ -357,20 +328,11 @@ fun App() {
     }
 
     // Refresh again when the app returns to the front and a day has passed since the last refresh.
-    // Also start the install when the viewer comes back after allowing unknown apps.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val apk = pendingApk
-                if (apk != null && apk.exists() && Updates.canInstall(context)) {
-                    pendingApk = null
-                    updateInfo = null
-                    updateWaitingPermission = false
-                    installDownloaded(apk)
-                } else if (languageChosen && store.refreshDue()) {
-                    refresh(showSpinner = false, forceCheck = false)
-                }
+            if (event == Lifecycle.Event.ON_RESUME && languageChosen && store.refreshDue()) {
+                refresh(showSpinner = false, forceCheck = false)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -680,23 +642,16 @@ fun App() {
                 UpdateDialog(
                     info = info,
                     currentVersion = BuildConfig.VERSION_NAME,
-                    progress = updateProgress,
                     error = updateError,
-                    waitingPermission = updateWaitingPermission,
                     onUpdate = { startUpdate(info) },
-                    onOpenPermission = { Updates.openInstallPermission(context) },
                     onSkip = {
                         store.skippedUpdateVersion = info.version
                         updateInfo = null
                         updateError = null
-                        updateWaitingPermission = false
                     },
                     onDismiss = {
-                        if (updateProgress == null) {
-                            updateInfo = null
-                            updateError = null
-                            updateWaitingPermission = false
-                        }
+                        updateInfo = null
+                        updateError = null
                     },
                 )
             }
@@ -709,11 +664,8 @@ fun App() {
 private fun UpdateDialog(
     info: UpdateInfo,
     currentVersion: String,
-    progress: Int?,
     error: String?,
-    waitingPermission: Boolean,
     onUpdate: () -> Unit,
-    onOpenPermission: () -> Unit,
     onSkip: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -757,63 +709,38 @@ private fun UpdateDialog(
                         )
                     }
                 }
-                if (progress != null) {
-                    Text("Downloading update… $progress%", color = Color.White, fontSize = 14.sp)
-                    LinearProgressIndicator(
-                        progress = { (progress / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = accent,
-                        trackColor = Color.White.copy(alpha = 0.12f),
-                    )
+                if (error != null) {
+                    Text(error, color = Color(0xFFFF8A80), fontSize = 13.sp, lineHeight = 18.sp)
+                } else if (info.notes.isNotBlank()) {
                     Text(
-                        text = "Keep the TV on while the update downloads.",
-                        color = Color.White.copy(alpha = 0.65f),
-                        fontSize = 12.sp,
+                        text = info.notes.take(400) + if (info.notes.length > 400) "…" else "",
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        maxLines = 8,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 } else {
-                    if (error != null) {
-                        Text(error, color = Color(0xFFFF8A80), fontSize = 13.sp, lineHeight = 18.sp)
-                    } else if (waitingPermission) {
-                        Text(
-                            text = "Turn on \"Allow from this source\" (or \"Install unknown apps\") for NeoTV. The install starts when you come back.",
-                            color = Color.White.copy(alpha = 0.78f),
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                        )
-                    } else {
-                        if (info.notes.isNotBlank()) {
-                            Text(
-                                text = info.notes.take(400) + if (info.notes.length > 400) "…" else "",
-                                color = Color.White.copy(alpha = 0.72f),
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                                maxLines = 8,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        } else {
-                            Text(
-                                text = "A newer version of NeoTV is on GitHub. Update now to get the newest fixes.",
-                                color = Color.White.copy(alpha = 0.72f),
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(2.dp))
-                    when {
-                        waitingPermission -> {
-                            UpdateActionRow("Open setting", Icons.Rounded.Settings, accent, Modifier.focusRequester(first), onOpenPermission)
-                            UpdateActionRow("Close", Icons.Rounded.Close, accent, Modifier, onDismiss)
-                        }
-                        error != null -> {
-                            UpdateActionRow("Try again", Icons.Rounded.SystemUpdate, accent, Modifier.focusRequester(first), onUpdate)
-                            UpdateActionRow("Close", Icons.Rounded.Close, accent, Modifier, onDismiss)
-                        }
-                        else -> {
-                            UpdateActionRow("Update now", Icons.Rounded.SystemUpdate, accent, Modifier.focusRequester(first), onUpdate)
-                            UpdateActionRow("Skip this update", Icons.Rounded.SkipNext, accent, Modifier, onSkip)
-                        }
-                    }
+                    Text(
+                        text = "A newer version of NeoTV is on GitHub.",
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                    )
+                }
+                Text(
+                    text = "Your browser downloads the APK. Open the download to install it.",
+                    color = Color.White.copy(alpha = 0.65f),
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+                Spacer(Modifier.height(2.dp))
+                if (error != null) {
+                    UpdateActionRow("Try again", Icons.Rounded.SystemUpdate, accent, Modifier.focusRequester(first), onUpdate)
+                    UpdateActionRow("Close", Icons.Rounded.Close, accent, Modifier, onDismiss)
+                } else {
+                    UpdateActionRow("Download update", Icons.Rounded.SystemUpdate, accent, Modifier.focusRequester(first), onUpdate)
+                    UpdateActionRow("Skip this update", Icons.Rounded.SkipNext, accent, Modifier, onSkip)
                 }
             }
         }

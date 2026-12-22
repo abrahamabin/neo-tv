@@ -3,16 +3,12 @@ package app.malayalamtv
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import android.provider.Settings
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** A newer app version found on GitHub Releases. */
@@ -24,8 +20,9 @@ data class UpdateInfo(
 )
 
 /**
- * Checks GitHub Releases for a newer NeoTV version, downloads the APK and opens the system installer.
- * To publish an update, make a GitHub Release with a tag like "v1.0.0" and attach the signed APK.
+ * Checks GitHub Releases for a newer NeoTV version and opens the APK download in the browser.
+ * Play Protect flags apps that install other apps, so NeoTV does not install updates itself.
+ * To publish an update, make a GitHub Release with a tag like "v1.0.1" and attach the signed APK.
  * The repository must be public, because the app reads it without a login.
  */
 object Updates {
@@ -96,74 +93,10 @@ object Updates {
         return 0
     }
 
-    /** Downloads the APK into the app's cache folder. [onProgress] gets 0 to 100. */
-    suspend fun download(context: Context, info: UpdateInfo, onProgress: (Int) -> Unit): File =
-        withContext(Dispatchers.IO) {
-            val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-            val file = File(dir, "NeoTV-${info.version}.apk")
-            val temp = File(dir, "NeoTV-${info.version}.apk.part")
-            temp.delete()
-            val request = Request.Builder().url(info.apkUrl).header("User-Agent", USER_AGENT).build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) error("The server replied with HTTP ${response.code}")
-                val body = response.body ?: error("The server sent an empty file.")
-                val total = body.contentLength()
-                var done = 0L
-                var lastPercent = -1
-                temp.outputStream().use { out ->
-                    body.byteStream().use { input ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read == -1) break
-                            out.write(buffer, 0, read)
-                            done += read
-                            val percent = if (total > 0) ((done * 100) / total).toInt() else 0
-                            if (percent != lastPercent) {
-                                lastPercent = percent
-                                onProgress(percent)
-                            }
-                        }
-                    }
-                }
-                if (total > 0 && done != total) error("The download stopped early.")
-                // A file that is not an APK for this app must not be installed.
-                val archive = context.packageManager.getPackageArchiveInfo(temp.absolutePath, 0)
-                    ?: error("The downloaded file is not a valid app.")
-                if (archive.packageName != context.packageName) {
-                    error("The downloaded file is for a different app.")
-                }
-            }
-            file.delete()
-            if (!temp.renameTo(file)) error("Could not save the update.")
-            onProgress(100)
-            file
-        }
-
-    /** True when this app may open the system installer. Always true before Android 8. */
-    fun canInstall(context: Context): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.packageManager.canRequestPackageInstalls()
-
-    /** Opens the system setting that lets this app install updates. */
-    fun openInstallPermission(context: Context) {
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-        } else {
-            Intent(Settings.ACTION_SECURITY_SETTINGS)
-        }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
-            .recoverCatching {
-                context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }
-    }
-
-    /** Opens the system installer for the downloaded APK. */
-    fun install(context: Context, file: File) {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
+    /** Opens the APK download link in the browser. Returns false when no browser can open it. */
+    fun openDownload(context: Context, info: UpdateInfo): Boolean {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.apkUrl))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { context.startActivity(intent) }.isSuccess
     }
 }
