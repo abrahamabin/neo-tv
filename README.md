@@ -43,7 +43,7 @@ An IPTV player for Indian language channels. Written from scratch with Kotlin, J
   - Playback, remote control and parental control PIN.
   - Sync between devices: same Wi-Fi, no account. Open Settings → Sync on both devices, pick the other device and type the 4-digit code it shows. Settings, playlists, favorites, groups and channel lists stay the same on both. When both devices changed since the last sync, the device you sync from wins.
   - Other: recent channels and backup. Export all settings, playlists, favorites and channel lists to a JSON file. Import the file on another device to restore them.
-  - Updates: the app checks GitHub Releases on each open and in Settings → About. Download update opens the APK link in your browser. The app does not install apps itself, because Play Protect flags that.
+  - Updates: the app checks GitHub Releases on each open and in Settings → About. Update now downloads the APK inside the app and opens the system installer. The first time, Android asks you to allow NeoTV to install apps.
   - Recording, Profiles and API keys are placeholders in this version.
   - Options from the original app that need the TV guide, archive, films and series, multi-view or recording are not in this app yet.
 
