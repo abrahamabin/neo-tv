@@ -185,7 +185,7 @@ fun App() {
         if (showSpinner) loading = true
         error = null
         scope.launch {
-            val (loaded, problems) = store.refreshAll(forceAliveCheck = forceCheck)
+            val (loaded, problems) = store.refreshAll()
             allChannels = loaded
             channels = store.visibleChannels(loaded)
             error = problems.joinToString("\n").ifEmpty { null }
@@ -197,6 +197,12 @@ fun App() {
                     if (problems.isEmpty()) "Playlists updated" else "Some playlists did not load. Check the link.",
                     Toast.LENGTH_SHORT,
                 ).show()
+            }
+            // Link testing runs after the list is on screen, so the first open is fast.
+            // Dead channels go away when the test ends, if the viewer turned that option on.
+            if (loaded.isNotEmpty()) {
+                store.checkAliveSaved(forceCheck)
+                if (allChannels === loaded) channels = store.visibleChannels(loaded)
             }
         }
     }
@@ -287,6 +293,7 @@ fun App() {
     }
 
     // Refresh on every app open. The saved copy shows at once while the new copy loads.
+    // The channel list shows before the app tests the channel links.
     LaunchedEffect(languageChosen) {
         if (!languageChosen) return@LaunchedEffect
         val saved = store.cachedAll()

@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -52,6 +53,7 @@ class ChannelStore(context: Context) {
         .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
+    private val aliveCheckLock = Mutex()
 
     var playlistUrl: String
         get() = prefs.getString(KEY_URL, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_URL
@@ -1083,9 +1085,9 @@ class ChannelStore(context: Context) {
 
     /**
      * Downloads every playlist. A playlist that fails keeps its last saved copy, and its problem is returned
-     * in the second value of the pair. Channels that do not answer are marked dead so they stay hidden.
+     * in the second value of the pair. Link testing is separate (see [checkAliveSaved]) so the list shows at once.
      */
-    suspend fun refreshAll(forceAliveCheck: Boolean = true): Pair<List<Channel>, List<String>> = withContext(Dispatchers.IO) {
+    suspend fun refreshAll(): Pair<List<Channel>, List<String>> = withContext(Dispatchers.IO) {
         val problems = ArrayList<String>()
         val channels = ArrayList<Channel>()
         val meta = metaJson()
@@ -1106,11 +1108,22 @@ class ChannelStore(context: Context) {
                 }
         }
         prefs.edit().putString(KEY_PLAYLIST_META, meta.toString()).apply()
-        if (channels.isNotEmpty()) {
-            runCatching { checkAlive(channels, forceAliveCheck) }
-        }
         lastRefreshAt = now
         channels to problems
+    }
+
+    /**
+     * Tests the links of the saved channels and saves which ones answer. This can take many seconds,
+     * so the app runs it after the channel list is on screen. Links checked in the last day are skipped unless [force].
+     */
+    suspend fun checkAliveSaved(force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (!aliveCheckLock.tryLock()) return@withContext
+        try {
+            val channels = cachedAll()
+            if (channels.isNotEmpty()) runCatching { checkAlive(channels, force) }
+        } finally {
+            aliveCheckLock.unlock()
+        }
     }
 
     /**
@@ -1193,14 +1206,14 @@ class ChannelStore(context: Context) {
         }
         if (toCheck.isEmpty()) return@withContext
         val probeClient = OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .callTimeout(8, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(false)
             .build()
-        val gate = Semaphore(12)
+        val gate = Semaphore(24)
         toCheck.map { ch ->
             async {
                 gate.withPermit {

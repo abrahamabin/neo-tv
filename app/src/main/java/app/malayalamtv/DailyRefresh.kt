@@ -58,7 +58,10 @@ class DailyRefreshReceiver : BroadcastReceiver() {
         val result = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                runCatching { store.refreshAll(forceAliveCheck = false) }
+                runCatching {
+                    store.refreshAll()
+                    store.checkAliveSaved(force = false)
+                }
             } finally {
                 result.finish()
             }
