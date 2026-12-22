@@ -19,7 +19,12 @@ android {
     defaultConfig {
         // The TV blocks the old app.malayalamtv id, so NeoTV now uses app.neotv.player.
         // -PoldPackage builds the old id again for devices that already have it.
-        applicationId = if (project.hasProperty("oldPackage")) "app.malayalamtv" else "app.neotv.player"
+        // -PaltPackage builds a test copy under a new id for TVs that block app.neotv.player.
+        applicationId = when {
+            project.hasProperty("oldPackage") -> "app.malayalamtv"
+            project.hasProperty("altPackage") -> "app.neotv.tv"
+            else -> "app.neotv.player"
+        }
         minSdk = 24
         targetSdk = 35
         // Keep the version code above 98 (old NeoTV 1.7.18), so TVs can upgrade to NeoTV 1.0.x.
