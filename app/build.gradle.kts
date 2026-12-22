@@ -17,13 +17,14 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        // The TV blocks the old app.malayalamtv id, so NeoTV now uses app.neotv.player.
-        // -PoldPackage builds the old id again for devices that already have it.
-        // -PaltPackage builds a test copy under a new id for TVs that block app.neotv.player.
+        // The TV blocks app.malayalamtv and removes app.neotv.player right after install.
+        // NeoTV now uses app.neotv.tv, which installs and runs on the TV.
+        // -PoldPackage builds the old app.malayalamtv id again.
+        // -altPackage builds the earlier test id app.neotv.player.
         applicationId = when {
             project.hasProperty("oldPackage") -> "app.malayalamtv"
-            project.hasProperty("altPackage") -> "app.neotv.tv"
-            else -> "app.neotv.player"
+            project.hasProperty("altPackage") -> "app.neotv.player"
+            else -> "app.neotv.tv"
         }
         minSdk = 24
         targetSdk = 35
