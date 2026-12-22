@@ -96,6 +96,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
@@ -108,6 +109,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import coil3.compose.AsyncImage
 import app.malayalamtv.ACCENTS
 import app.malayalamtv.AutoStart
 import app.malayalamtv.BACKGROUNDS
@@ -1544,8 +1546,32 @@ private fun ChannelsSection(
                                 color = accent,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.width(28.dp),
+                                modifier = Modifier.width(26.dp),
                             )
+                            Box(
+                                Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.07f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (!channel.logo.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = channel.logo,
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize().padding(3.dp),
+                                        contentScale = ContentScale.Fit,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LiveTv,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     text = channel.name,
