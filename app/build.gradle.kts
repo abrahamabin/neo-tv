@@ -14,8 +14,8 @@ android {
         applicationId = if (project.hasProperty("oldPackage")) "app.malayalamtv" else "app.neotv.player"
         minSdk = 24
         targetSdk = 35
-        versionCode = 98
-        versionName = "1.7.18"
+        versionCode = 1
+        versionName = "1.0.0"
     }
 
     buildTypes {

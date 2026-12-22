@@ -25,12 +25,12 @@ data class UpdateInfo(
 
 /**
  * Checks GitHub Releases for a newer NeoTV version, downloads the APK and opens the system installer.
- * To publish an update, make a GitHub Release with a tag like "v1.7.18" and attach the signed APK.
+ * To publish an update, make a GitHub Release with a tag like "v1.0.0" and attach the signed APK.
  * The repository must be public, because the app reads it without a login.
  */
 object Updates {
     const val OWNER = "abrahamabin"
-    const val REPO = "MalayalamTV"
+    const val REPO = "neo-tv"
     private const val LATEST_URL = "https://api.github.com/repos/$OWNER/$REPO/releases/latest"
     private const val USER_AGENT = "NeoTV/${BuildConfig.VERSION_NAME}"
 
@@ -78,13 +78,13 @@ object Updates {
         }
     }
 
-    /** Takes the version number out of a tag: "v1.7.18" gives "1.7.18". */
+    /** Takes the version number out of a tag: "v1.0.0" gives "1.0.0". */
     private fun versionName(text: String): String {
         val match = Regex("""(\d+(?:\.\d+)+)""").find(text) ?: return ""
         return match.groupValues[1]
     }
 
-    /** Compares dotted versions: 1.7.18 is newer than 1.7.17. */
+    /** Compares dotted versions: 1.0.1 is newer than 1.0.0. */
     fun compareVersions(a: String, b: String): Int {
         val pa = a.split('.').map { it.toIntOrNull() ?: 0 }
         val pb = b.split('.').map { it.toIntOrNull() ?: 0 }
