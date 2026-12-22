@@ -408,8 +408,9 @@ fun App() {
         DailyRefresh.schedule(context, store)
     }
 
-    // After an app restart, install a downloaded update that is still waiting.
+    // After an app restart, remove old update files and install a downloaded update that is still waiting.
     LaunchedEffect(Unit) {
+        Updates.cleanup(context)
         tryPendingInstall()
     }
 

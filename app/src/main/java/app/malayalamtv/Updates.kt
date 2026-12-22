@@ -144,9 +144,7 @@ object Updates {
             file.delete()
             if (!temp.renameTo(file)) error("Could not save the update.")
             // Old update files are not needed any more.
-            dir.listFiles()?.forEach { old ->
-                if (old.name != file.name && old.isFile) runCatching { old.delete() }
-            }
+            deleteUpdateFiles(context, keep = file)
             onProgress(100)
             file
         }
@@ -168,6 +166,37 @@ object Updates {
     /** Forgets the waiting APK. The file stays on disk, so the system installer can still read it. */
     fun clearPending(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_PENDING).apply()
+    }
+
+    /**
+     * Removes old update files and a stale pending marker.
+     * Keeps the waiting APK only when it is for a version newer than this app.
+     */
+    fun cleanup(context: Context) {
+        val pending = pendingApk(context)
+        if (pending != null && isNewer(pending)) {
+            deleteUpdateFiles(context, keep = pending)
+        } else {
+            clearPending(context)
+            deleteUpdateFiles(context, keep = null)
+        }
+    }
+
+    /** True when the upgrade file is for a version newer than the installed app. */
+    private fun isNewer(file: File): Boolean {
+        val fileVersion = versionName(file.name)
+        return fileVersion.isNotBlank() && compareVersions(fileVersion, BuildConfig.VERSION_NAME) > 0
+    }
+
+    /** Deletes all files in the update folders, except [keep]. This includes the old cache folder. */
+    private fun deleteUpdateFiles(context: Context, keep: File?) {
+        val keepPath = keep?.let { runCatching { it.canonicalPath }.getOrNull() }
+        for (dir in listOf(File(context.filesDir, "updates"), File(context.cacheDir, "updates"))) {
+            dir.listFiles()?.forEach { file ->
+                val path = runCatching { file.canonicalPath }.getOrNull()
+                if (file.isFile && keepPath != path) runCatching { file.delete() }
+            }
+        }
     }
 
     /** True when this app may open the system installer. Always true before Android 8. */
