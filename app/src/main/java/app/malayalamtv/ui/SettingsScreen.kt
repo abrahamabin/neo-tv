@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -1444,6 +1445,8 @@ private fun ChannelsSection(
     var mode by remember { mutableStateOf("main") }
     var hidden by remember { mutableStateOf(store.hiddenChannels) }
     var hideDead by remember { mutableStateOf(store.hideDeadChannels) }
+    // Bumped when a dead channel becomes visible again, so its red icon goes away.
+    var deadTick by remember { mutableIntStateOf(0) }
     var ordered by remember(allChannels) { mutableStateOf(store.visibleChannels(allChannels)) }
     val accent = LocalAppearance.current.accent
 
@@ -1649,34 +1652,61 @@ private fun ChannelsSection(
                 Spacer(Modifier.width(10.dp))
                 Text("Hidden channels", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
             }
-            val hiddenList = allChannels.filter { channelKey(it) in hidden }
+            val deadUrls = remember(hidden, hideDead, deadTick) {
+                if (hideDead) store.deadChannelUrls() else emptySet()
+            }
+            // Dead channels from the link test show here too, so the viewer can see why they are hidden.
+            val hiddenList = allChannels.filter { channelKey(it) in hidden || (hideDead && it.url in deadUrls) }
             if (hiddenList.isEmpty()) {
-                Caption("No hidden channels. Press and hold OK on a channel, or press the eye button, to hide it.")
+                Caption("No hidden channels. Press and hold OK on a channel, or press the eye button, to hide it. Channels whose link is down show here too.")
             } else {
                 ActionRow("Show all channels", "Brings back every hidden channel.") {
                     store.showAllChannels()
+                    store.markDeadChannelsWorking()
                     hidden = store.hiddenChannels
+                    deadTick++
                     onChannelPrefsChanged()
                 }
                 hiddenList.forEach { channel ->
+                    val dead = hideDead && channel.url in deadUrls
                     GlassRow(onClick = null) {
                         Row(
                             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(
-                                    text = channel.name,
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (dead) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LinkOff,
+                                            contentDescription = "Link is down",
+                                            tint = Color(0xFFFF5252),
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    Text(
+                                        text = channel.name,
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 if (channel.group.isNotBlank()) {
                                     Text(
                                         text = channel.group,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (dead) {
+                                    Text(
+                                        text = "Link is down. Hidden by the link test.",
+                                        color = Color(0xFFFF5252),
                                         fontSize = 12.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -1689,7 +1719,9 @@ private fun ChannelsSection(
                                 tint = accent,
                                 onClick = {
                                     store.showChannel(channelKey(channel))
+                                    if (dead) store.markChannelWorking(channel.url)
                                     hidden = store.hiddenChannels
+                                    deadTick++
                                     onChannelPrefsChanged()
                                 },
                             )
@@ -1701,10 +1733,14 @@ private fun ChannelsSection(
 
         else -> {
             Heading("Channel list")
+            val deadCount = if (hideDead) {
+                val deadUrls = store.deadChannelUrls()
+                allChannels.count { it.url in deadUrls && channelKey(it) !in hidden }
+            } else 0
             ValueRow(
                 title = "Hidden channels",
-                value = if (hidden.isEmpty()) "None" else "${hidden.size}",
-                caption = "Hold OK on a channel in the Live list (or press Menu), then choose Hide this channel. The eye button does the same. Hidden channels do not show in Live or Search.",
+                value = if (hidden.isEmpty() && deadCount == 0) "None" else "${hidden.size + deadCount}",
+                caption = "Hold OK on a channel in the Live list (or press Menu), then choose Hide this channel. The eye button does the same. Hidden channels do not show in Live or Search. Channels whose link is down also show here, with a red icon.",
             ) { mode = "hidden" }
             ActionRow(
                 title = "Rearrange channels",
@@ -1712,7 +1748,7 @@ private fun ChannelsSection(
             ) { mode = "order" }
             ToggleRow(
                 title = "Hide channels that do not play",
-                caption = "The app tests every channel link when the playlist refreshes. On: channels that do not answer are hidden. Off: all channels stay in the list, even when a link is down for now.",
+                caption = "The app tests every channel link when the playlist refreshes. On: channels that do not answer are hidden, and they show in Hidden channels with a red icon. Off: all channels stay in the list, even when a link is down for now. On by default.",
                 checked = hideDead,
                 onChange = {
                     hideDead = it

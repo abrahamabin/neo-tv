@@ -713,12 +713,43 @@ class ChannelStore(context: Context) {
         hiddenChannels = emptySet()
     }
 
-    /** True: channels whose link does not answer are removed from the list. Off by default, so no channel goes missing. */
+    /** True: channels whose link does not answer are removed from the list. On by default. */
     var hideDeadChannels: Boolean
-        get() = prefs.getBoolean(KEY_HIDE_DEAD, false)
+        get() = prefs.getBoolean(KEY_HIDE_DEAD, true)
         set(value) {
             prefs.edit().putBoolean(KEY_HIDE_DEAD, value).apply()
         }
+
+    /** Links that failed the last link test. */
+    fun deadChannelUrls(): Set<String> {
+        val status = statusJson()
+        return status.keys().asSequence().filter { url ->
+            val o = status.optJSONObject(url)
+            o != null && !o.optBoolean("ok", true)
+        }.toSet()
+    }
+
+    /** Marks one dead channel as working, so it shows again until the next link test. */
+    fun markChannelWorking(url: String) {
+        val status = statusJson()
+        status.put(url, JSONObject().put("ok", true).put("at", System.currentTimeMillis()))
+        prefs.edit().putString(KEY_CHANNEL_STATUS, status.toString()).apply()
+    }
+
+    /** Marks every dead channel as working again, so all of them show until the next link test. */
+    fun markDeadChannelsWorking() {
+        val status = statusJson()
+        val now = System.currentTimeMillis()
+        var changed = false
+        status.keys().forEach { url ->
+            val o = status.optJSONObject(url)
+            if (o != null && !o.optBoolean("ok", true)) {
+                status.put(url, JSONObject().put("ok", true).put("at", now))
+                changed = true
+            }
+        }
+        if (changed) prefs.edit().putString(KEY_CHANNEL_STATUS, status.toString()).apply()
+    }
 
     /** Channel keys in the order the viewer set. Empty: playlist order. */
     fun channelOrder(): List<String> {
