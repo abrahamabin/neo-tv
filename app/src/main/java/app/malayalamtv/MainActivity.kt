@@ -150,7 +150,6 @@ fun App() {
     var updateProgress by remember { mutableStateOf<Int?>(null) }
     var updateError by remember { mutableStateOf<String?>(null) }
     var updateWaitingPermission by remember { mutableStateOf(false) }
-    var pendingApk by remember { mutableStateOf<File?>(null) }
     val touchDevice = remember {
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
     }
@@ -226,7 +225,10 @@ fun App() {
             }.onSuccess { info ->
                 if (info != null) {
                     updateMessage = "Version ${info.version} is available."
-                    if (manual || store.skippedUpdateVersion != info.version) updateInfo = info
+                    // A waiting update always shows the dialog, even when the viewer skipped it before.
+                    if (manual || store.skippedUpdateVersion != info.version || Updates.pendingApk(context) != null) {
+                        updateInfo = info
+                    }
                 } else {
                     updateMessage = "You have the latest version (${BuildConfig.VERSION_NAME})."
                 }
@@ -236,7 +238,23 @@ fun App() {
 
     fun installDownloaded(apk: File) {
         runCatching { Updates.install(context, apk) }
+            .onSuccess { Updates.clearPending(context) }
             .onFailure { updateError = "Could not open the installer." }
+    }
+
+    // Starts the install of a downloaded update that waits for the viewer to allow app installs.
+    // The waiting file is saved on disk, so this also works after Android closes the app.
+    fun tryPendingInstall(): Boolean {
+        if (updateProgress != null) return false
+        val apk = Updates.pendingApk(context) ?: return false
+        if (!Updates.canInstall(context)) {
+            updateWaitingPermission = true
+            return false
+        }
+        updateInfo = null
+        updateWaitingPermission = false
+        installDownloaded(apk)
+        return true
     }
 
     // Downloads the update inside the app, then opens the system installer.
@@ -244,6 +262,12 @@ fun App() {
         if (updateProgress != null) return
         updateError = null
         updateWaitingPermission = false
+        // Use the copy from an earlier try first, when it is still on disk.
+        if (tryPendingInstall()) return
+        if (updateWaitingPermission) {
+            Updates.openInstallPermission(context)
+            return
+        }
         updateProgress = 0
         val main = Handler(Looper.getMainLooper())
         scope.launch {
@@ -256,7 +280,7 @@ fun App() {
                 updateError = "Could not download the update. Check the internet connection."
                 return@launch
             }
-            pendingApk = file
+            Updates.setPending(context, file)
             if (Updates.canInstall(context)) {
                 updateInfo = null
                 installDownloaded(file)
@@ -370,13 +394,7 @@ fun App() {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                val apk = pendingApk
-                if (apk != null && apk.exists() && Updates.canInstall(context)) {
-                    pendingApk = null
-                    updateInfo = null
-                    updateWaitingPermission = false
-                    installDownloaded(apk)
-                } else if (languageChosen && store.refreshDue()) {
+                if (!tryPendingInstall() && languageChosen && store.refreshDue()) {
                     refresh(showSpinner = false, forceCheck = false)
                 }
             }
@@ -388,6 +406,11 @@ fun App() {
     // Keep the daily refresh alarm set, also after the app updates.
     LaunchedEffect(Unit) {
         DailyRefresh.schedule(context, store)
+    }
+
+    // After an app restart, install a downloaded update that is still waiting.
+    LaunchedEffect(Unit) {
+        tryPendingInstall()
     }
 
     // While the app stays open, refresh once a day.

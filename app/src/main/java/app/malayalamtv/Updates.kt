@@ -25,6 +25,7 @@ data class UpdateInfo(
 
 /**
  * Checks GitHub Releases for a newer NeoTV version, downloads the APK and opens the system installer.
+ * A downloaded APK waits in the app's files folder, so the install still starts after an app restart.
  * To publish an update, make a GitHub Release with a tag like "v1.0.4" and attach the signed APK.
  * The repository must be public, because the app reads it without a login.
  */
@@ -33,6 +34,9 @@ object Updates {
     const val REPO = "neo-tv"
     private const val LATEST_URL = "https://api.github.com/repos/$OWNER/$REPO/releases/latest"
     private const val USER_AGENT = "NeoTV/${BuildConfig.VERSION_NAME}"
+
+    private const val PREFS = "neotv_updates"
+    private const val KEY_PENDING = "pending_apk"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -96,10 +100,13 @@ object Updates {
         return 0
     }
 
-    /** Downloads the APK into the app's cache folder. [onProgress] gets 0 to 100. */
+    /**
+     * Downloads the APK into the app's own files folder, so it stays after the app closes.
+     * [onProgress] gets 0 to 100.
+     */
     suspend fun download(context: Context, info: UpdateInfo, onProgress: (Int) -> Unit): File =
         withContext(Dispatchers.IO) {
-            val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+            val dir = File(context.filesDir, "updates").apply { mkdirs() }
             val file = File(dir, "NeoTV-${info.version}.apk")
             val temp = File(dir, "NeoTV-${info.version}.apk.part")
             temp.delete()
@@ -136,9 +143,32 @@ object Updates {
             }
             file.delete()
             if (!temp.renameTo(file)) error("Could not save the update.")
+            // Old update files are not needed any more.
+            dir.listFiles()?.forEach { old ->
+                if (old.name != file.name && old.isFile) runCatching { old.delete() }
+            }
             onProgress(100)
             file
         }
+
+    /** Saves the downloaded APK as the update that waits for the install. It survives an app restart. */
+    fun setPending(context: Context, file: File) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_PENDING, file.absolutePath)
+            .apply()
+    }
+
+    /** The downloaded APK that waits for the install. Null when there is none, or when the file is gone. */
+    fun pendingApk(context: Context): File? {
+        val path = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_PENDING, null) ?: return null
+        val file = File(path)
+        return file.takeIf { it.exists() && it.length() > 0 }
+    }
+
+    /** Forgets the waiting APK. The file stays on disk, so the system installer can still read it. */
+    fun clearPending(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_PENDING).apply()
+    }
 
     /** True when this app may open the system installer. Always true before Android 8. */
     fun canInstall(context: Context): Boolean =
