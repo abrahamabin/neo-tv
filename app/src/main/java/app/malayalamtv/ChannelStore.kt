@@ -95,13 +95,14 @@ val MALAYALAM_ORDER = listOf(
     "Potta-Divine TV USA",
 )
 
-/** One playlist the app loads. [forceGroup] puts every channel into that category. [local] is a file on the device. */
+/** One playlist the app loads. [forceGroup] puts every channel into that category. [local] is a file on the device. [enabled] false hides its channels and stops its updates. */
 data class Playlist(
     val id: String,
     val name: String,
     val url: String,
     val forceGroup: String? = null,
     val local: Boolean = false,
+    val enabled: Boolean = true,
 )
 
 /** Loads playlists from the internet, keeps copies on the device, and stores favorites and settings. */
@@ -141,6 +142,8 @@ class ChannelStore(context: Context) {
         chosenLanguage = option.name
         playlistUrl = option.url
         languageChosen = true
+        // The viewer picked a language, so the main playlist must be on to show its channels.
+        mainPlaylistEnabled = true
         if (changed) {
             cacheFile("malayalam").delete()
             prefs.edit().remove(KEY_LAST_CHANNEL).remove(KEY_LAST_REFRESH).apply()
@@ -531,6 +534,13 @@ class ChannelStore(context: Context) {
         get() = prefs.getBoolean(KEY_FAILOVER, true)
         set(value) {
             prefs.edit().putBoolean(KEY_FAILOVER, value).apply()
+        }
+
+    /** True: a channel that still can't play after one more try moves on to the next channel in the list. */
+    var autoNextOnFailure: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_NEXT, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_NEXT, value).apply()
         }
 
     /** True: Home sends the playing channel to the small picture-in-picture window. */
@@ -1108,6 +1118,22 @@ class ChannelStore(context: Context) {
         prefs.edit().putString(KEY_RECENT, JSONArray(next).toString()).apply()
     }
 
+    /** True: the main playlist (the picked language) is on. */
+    var mainPlaylistEnabled: Boolean
+        get() = prefs.getBoolean(KEY_MAIN_ENABLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_MAIN_ENABLED, value).apply()
+        }
+
+    /** Turns one playlist on or off. The main playlist has the id "malayalam". */
+    fun setPlaylistEnabled(id: String, enabled: Boolean) {
+        if (id == "malayalam") {
+            mainPlaylistEnabled = enabled
+        } else {
+            saveCustom(customPlaylists().map { if (it.id == id) it.copy(enabled = enabled) else it })
+        }
+    }
+
     /** Extra playlists the viewer added. */
     fun customPlaylists(): List<Playlist> {
         val raw = prefs.getString(KEY_CUSTOM, null) ?: return emptyList()
@@ -1115,7 +1141,13 @@ class ChannelStore(context: Context) {
             val array = JSONArray(raw)
             (0 until array.length()).map { i ->
                 val o = array.getJSONObject(i)
-                Playlist(o.getString("id"), o.getString("name"), o.optString("url", ""), local = o.optBoolean("local", false))
+                Playlist(
+                    o.getString("id"),
+                    o.getString("name"),
+                    o.optString("url", ""),
+                    local = o.optBoolean("local", false),
+                    enabled = o.optBoolean("enabled", true),
+                )
             }
         }.getOrDefault(emptyList())
     }
@@ -1166,32 +1198,43 @@ class ChannelStore(context: Context) {
     private fun saveCustom(list: List<Playlist>) {
         val array = JSONArray()
         list.forEach { p ->
-            array.put(JSONObject().put("id", p.id).put("name", p.name).put("url", p.url).put("local", p.local))
+            array.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("name", p.name)
+                    .put("url", p.url)
+                    .put("local", p.local)
+                    .put("enabled", p.enabled),
+            )
         }
         prefs.edit().putString(KEY_CUSTOM, array.toString()).apply()
     }
 
     /** The main playlist for the picked language, then every custom playlist. */
     fun allPlaylists(): List<Playlist> = buildList {
-        add(Playlist("malayalam", chosenLanguage, playlistUrl))
+        add(Playlist("malayalam", chosenLanguage, playlistUrl, enabled = mainPlaylistEnabled))
         addAll(customPlaylists())
     }
 
+    /** The playlists the viewer turned on. Only these load channels and get updates. */
+    fun enabledPlaylists(): List<Playlist> = allPlaylists().filter { it.enabled }
+
     /** Channels saved from the last successful load. Empty when the app has no copy yet. */
     suspend fun cachedAll(): List<Channel> = withContext(Dispatchers.IO) {
-        allPlaylists().flatMap { readCache(cacheFile(it.id)) }
+        enabledPlaylists().flatMap { readCache(cacheFile(it.id)) }
     }
 
     /**
-     * Downloads every playlist. A playlist that fails keeps its last saved copy, and its problem is returned
-     * in the second value of the pair. Link testing is separate (see [checkAliveSaved]) so the list shows at once.
+     * Downloads every playlist that is on. A playlist that fails keeps its last saved copy, and its problem is
+     * returned in the second value of the pair. Link testing is separate (see [checkAliveSaved]) so the list
+     * shows at once. Playlists that are off keep their saved copies and are skipped.
      */
     suspend fun refreshAll(): Pair<List<Channel>, List<String>> = withContext(Dispatchers.IO) {
         val problems = ArrayList<String>()
         val channels = ArrayList<Channel>()
         val meta = metaJson()
         val now = System.currentTimeMillis()
-        for (playlist in allPlaylists()) {
+        for (playlist in enabledPlaylists()) {
             fetch(playlist)
                 .onSuccess {
                     channels.addAll(it)
@@ -1415,6 +1458,7 @@ class ChannelStore(context: Context) {
         private const val KEY_LAST_CHANNEL = "last_channel"
         private const val KEY_RECENT = "recent_channels"
         private const val KEY_CUSTOM = "custom_playlists"
+        private const val KEY_MAIN_ENABLED = "main_playlist_enabled"
         private const val KEY_ASPECT = "default_aspect"
         private const val KEY_CHANNEL_ASPECTS = "channel_aspects"
         private const val KEY_RESUME = "resume_last_channel"
@@ -1477,6 +1521,7 @@ class ChannelStore(context: Context) {
         private const val KEY_MATCH_REFRESH = "match_refresh_rate"
         private const val KEY_PREFER_SURROUND = "prefer_surround"
         private const val KEY_FAILOVER = "failover_other_playlists"
+        private const val KEY_AUTO_NEXT = "auto_next_on_failure"
         private const val KEY_PIP_ON_HOME = "pip_on_home"
         private const val KEY_FOLLOW_TILT = "follow_tilt"
         private const val KEY_AUDIO_LANG = "preferred_audio_language"

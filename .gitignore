@@ -11,6 +11,8 @@ captures/
 *.iml
 .DS_Store
 local.properties
+# Release output made by scripts/release.sh
+dist/
 # Secrets
 keystore.properties
 *.jks

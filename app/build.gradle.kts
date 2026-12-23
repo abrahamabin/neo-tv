@@ -29,8 +29,8 @@ android {
         minSdk = 24
         targetSdk = 35
         // Keep the version code above 98 (old NeoTV 1.7.18), so TVs can upgrade to NeoTV 1.0.x.
-        versionCode = 102
-        versionName = "1.0.13"
+        versionCode = 104
+        versionName = "1.0.15"
     }
 
     signingConfigs {
@@ -84,4 +84,5 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     implementation(libs.coroutines.android)
     debugImplementation(libs.compose.ui.tooling)
+    testImplementation(libs.junit)
 }

@@ -152,6 +152,8 @@ fun App() {
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateChecking by remember { mutableStateOf(false) }
     var updateMessage by remember { mutableStateOf<String?>(null) }
+    // The newer version GitHub offers, shown as a mark in Settings until it is installed.
+    var updateAvailable by remember { mutableStateOf<String?>(null) }
     var updateProgress by remember { mutableStateOf<Int?>(null) }
     var updateError by remember { mutableStateOf<String?>(null) }
     var updateWaitingPermission by remember { mutableStateOf(false) }
@@ -232,11 +234,13 @@ fun App() {
             }.onSuccess { info ->
                 if (info != null) {
                     updateMessage = "Version ${info.version} is available."
+                    updateAvailable = info.version
                     // A waiting update always shows the dialog, even when the viewer skipped it before.
                     if (manual || store.skippedUpdateVersion != info.version || Updates.pendingApk(context) != null) {
                         updateInfo = info
                     }
                 } else {
+                    updateAvailable = null
                     updateMessage = "You have the latest version (${BuildConfig.VERSION_NAME})."
                 }
             }
@@ -340,6 +344,22 @@ fun App() {
     // The group the channel list shows: Favorites only when that option is on.
     fun activeGroup(): String =
         if (store.favoritesOnly && favorites.isNotEmpty()) GROUP_FAVORITES else group
+
+    // A channel that still can't play moves to the next channel in the list on screen.
+    // Returns false when there is no other channel to try, so the error stays on screen.
+    fun tryNextOnFailure(failed: Channel): Boolean {
+        if (playing?.url != failed.url) return false
+        val filtered = channels.filterChannels(activeGroup(), query, favorites, recent, store.favoritesSort)
+        val cycle = if (filtered.any { it.url == failed.url }) filtered else channels
+        val index = cycle.indexOfFirst { it.url == failed.url }
+        // The channels after the failed one, then the ones before it when "Loop lists" is on.
+        val after = if (index < 0) cycle else cycle.drop(index + 1) + (if (store.wrapLists) cycle.take(index) else emptyList())
+        val next = after.firstOrNull { it.url != failed.url } ?: return false
+        failedUrls = emptySet()
+        playChannel(next)
+        Toast.makeText(context, "${failed.name} could not play. Trying ${next.name}.", Toast.LENGTH_SHORT).show()
+        return true
+    }
 
     // Next (step 1) and Previous (step -1) cycle through the list on screen: the current group or search.
     // If the channel is not in that list, they cycle through all visible channels.
@@ -606,6 +626,7 @@ fun App() {
                         store.applyAspectToAll(value)
                     },
                     onFailover = { ch -> tryFailover(ch) },
+                    onAutoNext = { ch -> tryNextOnFailure(ch) },
                     onHide = {
                         hideChannelWithToast(current)
                         closePlayer()
@@ -639,6 +660,7 @@ fun App() {
                             inline = true,
                             onEnterFullscreen = { fullscreen = true },
                             onFailover = { ch -> tryFailover(ch) },
+                            onAutoNext = { ch -> tryNextOnFailure(ch) },
                             onHide = {
                                 hideChannelWithToast(current)
                                 closePlayer()
@@ -728,6 +750,7 @@ fun App() {
                                         refreshing = refreshing,
                                         updateChecking = updateChecking,
                                         updateMessage = updateMessage,
+                                        updateAvailable = updateAvailable,
                                         onCheckForUpdates = { checkForUpdates(manual = true) },
                                     )
                                 }

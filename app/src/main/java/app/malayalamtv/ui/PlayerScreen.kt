@@ -175,6 +175,8 @@ fun PlayerScreen(
     inline: Boolean = false,
     onEnterFullscreen: () -> Unit = {},
     onFailover: (Channel) -> Boolean = { false },
+    /** Moves to the next channel in the list after the channel failed. True when it moved. */
+    onAutoNext: ((Channel) -> Boolean)? = null,
     onHide: (() -> Unit)? = null,
     /** The channels OK → channel list offers over the playing channel. */
     playerChannels: List<Channel> = emptyList(),
@@ -199,6 +201,10 @@ fun PlayerScreen(
     }
     var tryIndex by remember(channel.url) { mutableIntStateOf(0) }
     var reload by remember(channel.url) { mutableIntStateOf(0) }
+    // True after the channel's own link got its one more try.
+    var ownRetried by remember(channel.url) { mutableStateOf(false) }
+    // Goes up to start the retry after a short wait.
+    var retryWait by remember(channel.url) { mutableIntStateOf(0) }
 
     val httpClient = remember(channel.url) {
         OkHttpClient.Builder()
@@ -283,6 +289,10 @@ fun PlayerScreen(
     var playing by remember(player) { mutableStateOf(true) }
     var buffering by remember(player) { mutableStateOf(true) }
     var error by remember(player) { mutableStateOf<String?>(null) }
+    // The error text to show when the app can not move to another channel.
+    var failureMessage by remember(player) { mutableStateOf("") }
+    // True while the app moves on to the next channel after a channel failed.
+    var recovering by remember(player) { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
     var dialog by remember { mutableStateOf<String?>(null) }
     var ticks by remember { mutableIntStateOf(0) }
@@ -321,7 +331,7 @@ fun PlayerScreen(
     var subsApplied by remember(player) { mutableStateOf(false) }
     var refreshApplied by remember(player) { mutableStateOf(false) }
     // True from channel switch until the first picture is on screen.
-    val loadingChannel = !firstFrame && error == null
+    val loadingChannel = !firstFrame && error == null && !recovering
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -342,8 +352,19 @@ fun PlayerScreen(
                 if (tryIndex < variants.lastIndex) {
                     // Try the same link again with the next User-Agent.
                     tryIndex += 1
+                } else if (!ownRetried) {
+                    // Try the channel's own link from the start once more after a short wait.
+                    ownRetried = true
+                    buffering = true
+                    retryWait += 1
                 } else if (!onFailover(channel)) {
-                    error = "This channel could not be played (${e.errorCodeName}). It may be offline or blocked in your region."
+                    val message = "This channel could not be played (${e.errorCodeName}). It may be offline or blocked in your region."
+                    if (onAutoNext != null && store.autoNextOnFailure) {
+                        failureMessage = message
+                        recovering = true
+                    } else {
+                        error = message
+                    }
                 }
             }
 
@@ -369,8 +390,28 @@ fun PlayerScreen(
             delay(stuckSeconds * 1000L)
             if (error == null) {
                 tryIndex = 0
+                ownRetried = false
                 reload += 1
             }
+        }
+    }
+
+    // The last User-Agent failed: try the channel's own link from the start once more.
+    LaunchedEffect(retryWait) {
+        if (retryWait == 0) return@LaunchedEffect
+        delay(2000)
+        tryIndex = 0
+        reload += 1
+    }
+
+    // The channel still failed: move to the next channel in the list, or show the error.
+    LaunchedEffect(recovering) {
+        if (!recovering) return@LaunchedEffect
+        delay(2000)
+        val moved = onAutoNext?.invoke(channel) == true
+        if (!moved) {
+            recovering = false
+            error = failureMessage
         }
     }
 
@@ -703,7 +744,7 @@ fun PlayerScreen(
                 return false
             }
             RemoteButtons.PLAY_PAUSE -> { togglePlay(); return true }
-            RemoteButtons.RELOAD -> { tryIndex = 0; reload += 1; return true }
+            RemoteButtons.RELOAD -> { tryIndex = 0; ownRetried = false; reload += 1; return true }
             RemoteButtons.ASPECT -> { touch(); dialog = "aspect"; return true }
             RemoteButtons.QUALITY -> { touch(); dialog = "quality"; return true }
             RemoteButtons.AUDIO -> { touch(); dialog = "audio"; return true }
@@ -936,10 +977,24 @@ fun PlayerScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     FocusActionButton("Retry", onClick = {
                         tryIndex = 0
+                        ownRetried = false
                         reload += 1
                     })
                     FocusActionButton("Go back", onClick = onBack)
                 }
+            }
+        }
+
+        if (recovering) {
+            Column(
+                Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(channel.name, color = LocalAppearance.current.accent, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Text("This channel could not be played. Trying the next channel…", color = Color.White, fontSize = 15.sp)
             }
         }
 
@@ -1367,6 +1422,7 @@ fun PlayerScreen(
                 selected = false,
                 onClick = {
                     tryIndex = 0
+                    ownRetried = false
                     reload += 1
                     dialog = null
                 },

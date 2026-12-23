@@ -59,6 +59,7 @@ import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Router
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Tune
@@ -70,6 +71,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -167,10 +169,13 @@ fun SettingsScreen(
     refreshing: Boolean = false,
     updateChecking: Boolean = false,
     updateMessage: String? = null,
+    updateAvailable: String? = null,
     onCheckForUpdates: () -> Unit = {},
 ) {
     var section by remember { mutableStateOf<SettingsSection?>(null) }
     var extra by remember { mutableStateOf<SettingsExtra?>(null) }
+    // Kept here, so the search stays after the viewer opens a result and comes back.
+    var search by remember { mutableStateOf("") }
     BackHandler(enabled = section != null && extra == null) { section = null }
     BackHandler(enabled = extra != null) { extra = null }
     val current = section
@@ -178,7 +183,7 @@ fun SettingsScreen(
     if (currentExtra != null) {
         SettingsExtraPage(currentExtra, store, onBack = { extra = null })
     } else if (current == null) {
-        SettingsGrid(store, onOpen = { section = it })
+        SettingsGrid(store, updateAvailable, search = search, onSearchChange = { search = it }, onOpen = { section = it })
     } else {
         SettingsPage(
             section = current,
@@ -251,7 +256,7 @@ fun PinLockScreen(store: ChannelStore, onUnlocked: () -> Unit, onCancel: () -> U
     }
 }
 
-private fun summaryFor(store: ChannelStore, section: SettingsSection): String? = when (section) {
+private fun summaryFor(store: ChannelStore, section: SettingsSection, updateAvailable: String? = null): String? = when (section) {
     SettingsSection.GENERAL -> when (store.language) {
         null -> "TV's language"
         "en" -> "English"
@@ -263,12 +268,119 @@ private fun summaryFor(store: ChannelStore, section: SettingsSection): String? =
     SettingsSection.PLAYBACK -> BUFFER_NAMES[store.bufferPreset.coerceIn(0, 3)]
     SettingsSection.SYNC -> "Sync between devices"
     SettingsSection.OTHER -> "Backup and restore"
-    SettingsSection.ABOUT -> BuildConfig.VERSION_NAME
+    SettingsSection.ABOUT -> if (updateAvailable != null) "Update $updateAvailable available" else BuildConfig.VERSION_NAME
     else -> null
 }
 
+/** One setting the search box finds. [words] holds extra search words, for example other names for the setting. */
+private data class SettingEntry(val title: String, val section: SettingsSection, val words: String = "")
+
+private val SETTINGS_INDEX = listOf(
+    // General
+    SettingEntry("Language", SettingsSection.GENERAL, "malayalam tamil telugu hindi bengali kannada marathi gujarati punjabi assamese bhojpuri urdu english"),
+    SettingEntry("Open last channel full screen on start", SettingsSection.GENERAL, "fullscreen start"),
+    SettingEntry("Play the last channel when the app opens", SettingsSection.GENERAL, "resume start"),
+    SettingEntry("Start the app when the TV turns on", SettingsSection.GENERAL, "boot autostart"),
+    SettingEntry("Confirm exit with a second Back", SettingsSection.GENERAL, "close"),
+    SettingEntry("Keep the channel playing in Settings", SettingsSection.GENERAL, "background small player"),
+    SettingEntry("Default User-Agent", SettingsSection.GENERAL, "agent header"),
+    SettingEntry("UDP proxy (optional)", SettingsSection.GENERAL, "udp rtp multicast udpxy"),
+    // Playlists
+    SettingEntry("Use this playlist", SettingsSection.PLAYLISTS, "enable disable on off playlist"),
+    SettingEntry("Playlist link", SettingsSection.PLAYLISTS, "url m3u edit link"),
+    SettingEntry("Update now", SettingsSection.PLAYLISTS, "refresh reload playlists"),
+    SettingEntry("Names editor", SettingsSection.PLAYLISTS, "rename channel names"),
+    SettingEntry("M3U link", SettingsSection.PLAYLISTS, "add playlist url"),
+    SettingEntry("Xtream Codes", SettingsSection.PLAYLISTS, "add playlist server username password"),
+    SettingEntry("Stalker portal", SettingsSection.PLAYLISTS, "add playlist mac"),
+    SettingEntry("Local file", SettingsSection.PLAYLISTS, "add playlist m3u file on device"),
+    SettingEntry("Tidier channel names", SettingsSection.PLAYLISTS, "clean names symbols"),
+    SettingEntry("Sort channels", SettingsSection.PLAYLISTS, "order a-z group"),
+    SettingEntry("Number every group 1, 2, 3…", SettingsSection.PLAYLISTS, "channel numbers"),
+    SettingEntry("Give a channel's repeats one number", SettingsSection.PLAYLISTS, "channel numbers repeats"),
+    SettingEntry("Open a playlist on", SettingsSection.PLAYLISTS, "favorites all channels start"),
+    SettingEntry("Sort favorites", SettingsSection.PLAYLISTS, "order a-z"),
+    SettingEntry("Number favorites 1, 2, 3…", SettingsSection.PLAYLISTS, "favorite numbers"),
+    SettingEntry("Update playlists", SettingsSection.PLAYLISTS, "every day week month start timer"),
+    SettingEntry("Refresh playlists once a day", SettingsSection.PLAYLISTS, "daily background alarm update"),
+    SettingEntry("Refresh hour", SettingsSection.PLAYLISTS, "daily time update"),
+    // Channels
+    SettingEntry("Hidden channels", SettingsSection.CHANNELS, "hide unhide show channels"),
+    SettingEntry("Rearrange channels", SettingsSection.CHANNELS, "order move channels"),
+    SettingEntry("Hide channels that do not play", SettingsSection.CHANNELS, "dead links test offline channels"),
+    // Appearance
+    SettingEntry("Accent colour", SettingsSection.APPEARANCE, "color theme"),
+    SettingEntry("Background", SettingsSection.APPEARANCE, "wallpaper theme"),
+    SettingEntry("Font size", SettingsSection.APPEARANCE, "text size"),
+    SettingEntry("Panel transparency", SettingsSection.APPEARANCE, "glass see-through"),
+    SettingEntry("Solid black info bar", SettingsSection.APPEARANCE, "bar"),
+    SettingEntry("Loading spinner", SettingsSection.APPEARANCE, "buffering wheel"),
+    SettingEntry("Bigger channel logos", SettingsSection.APPEARANCE, "logo"),
+    SettingEntry("Logo style", SettingsSection.APPEARANCE, "rounded square circle logo"),
+    SettingEntry("Two-line channel names", SettingsSection.APPEARANCE, "names list"),
+    SettingEntry("Show channel numbers", SettingsSection.APPEARANCE, "numbers list"),
+    SettingEntry("Show \"All channels\"", SettingsSection.APPEARANCE, "group button"),
+    SettingEntry("Show \"Favorites\"", SettingsSection.APPEARANCE, "group button"),
+    SettingEntry("Show \"Recent\"", SettingsSection.APPEARANCE, "group button"),
+    SettingEntry("Channel counts beside the groups", SettingsSection.APPEARANCE, "group count"),
+    SettingEntry("Show Favorites only", SettingsSection.APPEARANCE, "group button"),
+    SettingEntry("Channel list with a small video window", SettingsSection.APPEARANCE, "phone inline small player"),
+    SettingEntry("Favorites first in search", SettingsSection.APPEARANCE, "search order"),
+    SettingEntry("Remember recent searches", SettingsSection.APPEARANCE, "search history"),
+    SettingEntry("Show video and sound details", SettingsSection.APPEARANCE, "badges resolution quality info bar"),
+    SettingEntry("Show playlist and group name in the info bar", SettingsSection.APPEARANCE, "info bar source"),
+    SettingEntry("Info bar stays for", SettingsSection.APPEARANCE, "banner timeout seconds"),
+    SettingEntry("Show clock", SettingsSection.APPEARANCE, "time info bar"),
+    // Playback
+    SettingEntry("Buffer size", SettingsSection.PLAYBACK, "buffer"),
+    SettingEntry("Always highest quality", SettingsSection.PLAYBACK, "resolution bitrate"),
+    SettingEntry("Black screen while switching channels", SettingsSection.PLAYBACK, "channel change"),
+    SettingEntry("Restart a channel stuck loading after", SettingsSection.PLAYBACK, "stuck timeout reload"),
+    SettingEntry("Match TV refresh rate to video", SettingsSection.PLAYBACK, "fps judder"),
+    SettingEntry("Prefer surround sound (5.1/7.1) when a channel has it", SettingsSection.PLAYBACK, "audio sound"),
+    SettingEntry("Prefer software video decoder", SettingsSection.PLAYBACK, "green broken picture codec"),
+    SettingEntry("Subtitle style", SettingsSection.PLAYBACK, "captions"),
+    SettingEntry("Play from another playlist when a channel can't play", SettingsSection.PLAYBACK, "failover backup"),
+    SettingEntry("Go to the next channel when a channel can't play", SettingsSection.PLAYBACK, "auto next skip recover retry"),
+    SettingEntry("Picture-in-picture when Home is pressed", SettingsSection.PLAYBACK, "pip small window"),
+    SettingEntry("Brightness and volume gestures", SettingsSection.PLAYBACK, "swipe touch screen"),
+    SettingEntry("Turn with the device, even with auto-rotate off", SettingsSection.PLAYBACK, "rotation tilt"),
+    SettingEntry("Audio language", SettingsSection.PLAYBACK, "sound track language"),
+    SettingEntry("Subtitles on", SettingsSection.PLAYBACK, "captions"),
+    SettingEntry("Subtitles on for English channels", SettingsSection.PLAYBACK, "captions"),
+    SettingEntry("Display mode", SettingsSection.PLAYBACK, "aspect fit fill zoom picture"),
+    SettingEntry("Zoom", SettingsSection.PLAYBACK, "picture size"),
+    // Remote control
+    SettingEntry("Up / Down while watching", SettingsSection.REMOTE, "remote keys channel"),
+    SettingEntry("Swap channel up and down", SettingsSection.REMOTE, "remote keys invert"),
+    SettingEntry("Left / Right change channel", SettingsSection.REMOTE, "remote keys zap"),
+    SettingEntry("OK opens the channel list", SettingsSection.REMOTE, "remote keys"),
+    SettingEntry("OK shows the info bar", SettingsSection.REMOTE, "remote keys"),
+    SettingEntry("Loop lists", SettingsSection.REMOTE, "wrap end"),
+    SettingEntry("Media buttons change channel", SettingsSection.REMOTE, "play pause remote"),
+    SettingEntry("Option cards (show, hide, order)", SettingsSection.REMOTE, "player controls cards"),
+    SettingEntry("Remote buttons", SettingsSection.REMOTE, "keys key mapping"),
+    // Sync
+    SettingEntry("Sync between devices", SettingsSection.SYNC, "wifi phone copy settings"),
+    SettingEntry("Way to sync", SettingsSection.SYNC, "wifi off"),
+    // Other
+    SettingEntry("Channels to keep", SettingsSection.OTHER, "recent history count"),
+    SettingEntry("Clear history", SettingsSection.OTHER, "recent list"),
+    SettingEntry("Export settings", SettingsSection.OTHER, "backup save json file"),
+    SettingEntry("Import settings", SettingsSection.OTHER, "restore backup json file"),
+    // About
+    SettingEntry("Check for updates", SettingsSection.ABOUT, "update github version new release"),
+    SettingEntry("Version", SettingsSection.ABOUT, "app details build package device android"),
+)
+
 @Composable
-private fun SettingsGrid(store: ChannelStore, onOpen: (SettingsSection) -> Unit) {
+private fun SettingsGrid(
+    store: ChannelStore,
+    updateAvailable: String?,
+    search: String,
+    onSearchChange: (String) -> Unit,
+    onOpen: (SettingsSection) -> Unit,
+) {
     val accent = LocalAppearance.current.accent
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val columns = if (maxWidth >= 900.dp) 3 else 2
@@ -280,20 +392,59 @@ private fun SettingsGrid(store: ChannelStore, onOpen: (SettingsSection) -> Unit)
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Settings", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold)
-            SettingsSection.entries.chunked(columns).forEach { items ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items.forEach { section ->
-                        SectionTile(
-                            section = section,
-                            summary = summaryFor(store, section),
-                            accent = accent,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(112.dp),
-                            onClick = { onOpen(section) },
-                        )
+            OutlinedTextField(
+                value = search,
+                onValueChange = onSearchChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("Search settings") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (search.isNotEmpty()) {
+                        TextButton(onClick = { onSearchChange("") }) { Text("Clear") }
                     }
-                    repeat(columns - items.size) { Spacer(Modifier.weight(1f)) }
+                },
+                shape = RoundedCornerShape(18.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accent,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.16f),
+                    focusedContainerColor = Color.White.copy(alpha = 0.08f),
+                    unfocusedContainerColor = Color.White.copy(alpha = 0.05f),
+                    cursorColor = accent,
+                    focusedLeadingIconColor = accent,
+                    unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            )
+            val q = search.trim().lowercase()
+            val matches = if (q.isEmpty()) emptyList() else SETTINGS_INDEX.filter { entry ->
+                entry.title.lowercase().contains(q) ||
+                    entry.words.lowercase().contains(q) ||
+                    entry.section.title.lowercase().contains(q)
+            }
+            if (q.isNotEmpty()) {
+                if (matches.isEmpty()) {
+                    Caption("No setting matches \"${search.trim()}\".")
+                }
+                matches.forEach { entry ->
+                    ActionRow(title = entry.title, caption = entry.section.title) { onOpen(entry.section) }
+                }
+            } else {
+                SettingsSection.entries.chunked(columns).forEach { items ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items.forEach { section ->
+                            SectionTile(
+                                section = section,
+                                summary = summaryFor(store, section, updateAvailable),
+                                accent = accent,
+                                summaryAccent = section == SettingsSection.ABOUT && updateAvailable != null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(112.dp),
+                                onClick = { onOpen(section) },
+                            )
+                        }
+                        repeat(columns - items.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -306,6 +457,7 @@ private fun SectionTile(
     section: SettingsSection,
     summary: String?,
     accent: Color,
+    summaryAccent: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -346,8 +498,9 @@ private fun SectionTile(
             if (summary != null) {
                 Text(
                     text = summary,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (summaryAccent) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
+                    fontWeight = if (summaryAccent) FontWeight.Bold else null,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -786,6 +939,7 @@ private fun PlaylistsSection(
 ) {
     var malayalamUrl by remember { mutableStateOf(store.playlistUrl) }
     var chosenLanguage by remember { mutableStateOf(store.chosenLanguage) }
+    var mainOn by remember { mutableStateOf(store.mainPlaylistEnabled) }
     var languageDialog by remember { mutableStateOf(false) }
     var custom by remember { mutableStateOf(store.customPlaylists()) }
     var editDefault by remember { mutableStateOf(false) }
@@ -830,6 +984,17 @@ private fun PlaylistsSection(
         url = shortUrl(malayalamUrl),
         count = store.playlistCount("malayalam"),
         updatedAt = store.playlistUpdatedAt("malayalam"),
+        enabled = mainOn,
+    )
+    ToggleRow(
+        title = "Use this playlist",
+        caption = "Off hides its channels from the list and stops its updates. The playlist stays saved.",
+        checked = mainOn,
+        onChange = {
+            mainOn = it
+            store.setPlaylistEnabled("malayalam", it)
+            onPlaylistsChanged()
+        },
     )
     IconActionRow(
         title = if (refreshing) "Updating playlists…" else "Update now",
@@ -848,6 +1013,17 @@ private fun PlaylistsSection(
             url = if (playlist.local) "File on this device" else shortUrl(playlist.url),
             count = store.playlistCount(playlist.id),
             updatedAt = store.playlistUpdatedAt(playlist.id),
+            enabled = playlist.enabled,
+        )
+        ToggleRow(
+            title = "Use this playlist",
+            caption = "Off hides its channels from the list and stops its updates. The playlist stays saved.",
+            checked = playlist.enabled,
+            onChange = {
+                store.setPlaylistEnabled(playlist.id, it)
+                custom = store.customPlaylists()
+                onPlaylistsChanged()
+            },
         )
         IconActionRow(
             title = if (refreshing) "Updating playlists…" else "Update now",
@@ -863,6 +1039,9 @@ private fun PlaylistsSection(
             custom = store.customPlaylists()
             onPlaylistsChanged()
         }
+    }
+    if (!mainOn && custom.none { it.enabled }) {
+        Caption("All playlists are off. Turn on at least one playlist to see its channels.")
     }
 
     Heading("Add another playlist")
@@ -1001,6 +1180,7 @@ private fun PlaylistsSection(
                 store.chooseLanguage(option)
                 chosenLanguage = option.name
                 malayalamUrl = store.playlistUrl
+                mainOn = store.mainPlaylistEnabled
                 languageDialog = false
                 onPlaylistsChanged()
             },
@@ -1085,8 +1265,9 @@ private fun NoticeDialog(title: String, text: String, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun PlaylistHeader(name: String, url: String, count: Int?, updatedAt: Long) {
+private fun PlaylistHeader(name: String, url: String, count: Int?, updatedAt: Long, enabled: Boolean) {
     val accent = LocalAppearance.current.accent
+    val badgeColor = if (enabled) accent else MaterialTheme.colorScheme.onSurfaceVariant
     GlassRow(onClick = null) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1103,7 +1284,7 @@ private fun PlaylistHeader(name: String, url: String, count: Int?, updatedAt: Lo
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = name,
-                        color = Color.White,
+                        color = if (enabled) Color.White else Color.White.copy(alpha = 0.55f),
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -1118,13 +1299,13 @@ private fun PlaylistHeader(name: String, url: String, count: Int?, updatedAt: Lo
                     )
                 }
                 Text(
-                    text = "Active",
-                    color = accent,
+                    text = if (enabled) "Active" else "Off",
+                    color = badgeColor,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(accent.copy(alpha = 0.16f))
+                        .background(badgeColor.copy(alpha = 0.16f))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
@@ -2121,6 +2302,7 @@ private fun PlaybackSection(store: ChannelStore, onDefaultAspectChanged: (Int) -
     var matchRefresh by remember { mutableStateOf(store.matchRefreshRate) }
     var surround by remember { mutableStateOf(store.preferSurround) }
     var failover by remember { mutableStateOf(store.failoverToOtherPlaylists) }
+    var autoNext by remember { mutableStateOf(store.autoNextOnFailure) }
     var pipHome by remember { mutableStateOf(store.pipOnHome) }
     var sideGestures by remember { mutableStateOf(store.touchSideGestures) }
     var followTilt by remember { mutableStateOf(store.followTilt) }
@@ -2204,6 +2386,15 @@ private fun PlaybackSection(store: ChannelStore, onDefaultAspectChanged: (Int) -
         onChange = {
             failover = it
             store.failoverToOtherPlaylists = it
+        },
+    )
+    ToggleRow(
+        title = "Go to the next channel when a channel can't play",
+        caption = "The app tries the channel again once. If it still fails, it moves to the next channel in the list. Off: the error stays on screen.",
+        checked = autoNext,
+        onChange = {
+            autoNext = it
+            store.autoNextOnFailure = it
         },
     )
     Heading("More")
