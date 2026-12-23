@@ -295,6 +295,8 @@ fun PlayerScreen(
 
     // Swipe indicator: -1 = brightness, 1 = volume, with the level from 0 to 1.
     val touchDevice = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) }
+    // On a TV the viewer uses the remote, so the bottom control bar is not shown.
+    val isTv = !touchDevice
     var sideLevel by remember { mutableStateOf<Pair<Int, Float>?>(null) }
     LaunchedEffect(sideLevel) {
         if (sideLevel != null) {
@@ -318,6 +320,8 @@ fun PlayerScreen(
     var firstFrame by remember(player) { mutableStateOf(false) }
     var subsApplied by remember(player) { mutableStateOf(false) }
     var refreshApplied by remember(player) { mutableStateOf(false) }
+    // True from channel switch until the first picture is on screen.
+    val loadingChannel = !firstFrame && error == null
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -482,10 +486,14 @@ fun PlayerScreen(
     var sleepLeft by remember(channel.url) { mutableStateOf("") }
     var sleepMinutes by remember(channel.url) { mutableIntStateOf(0) }
 
+    // Show the top banner each time a new channel starts.
+    LaunchedEffect(channel.url) { showControls = true }
+
     // Hide the controls after the chosen time from the last interaction.
     val hideMs = store.bannerTimeoutSeconds.coerceIn(2, 30) * 1000L
-    LaunchedEffect(showControls, dialog, ticks, hideMs) {
-        if (showControls && dialog == null) {
+    // The top banner stays up while a channel loads, then hides after the chosen time.
+    LaunchedEffect(showControls, dialog, ticks, hideMs, loadingChannel) {
+        if (showControls && dialog == null && !loadingChannel) {
             delay(hideMs)
             showControls = false
         }
@@ -651,7 +659,7 @@ fun PlayerScreen(
     LaunchedEffect(showControls, dialog, inline, orderedCards.map { it.id }) {
         if (dialog == null && !inline) {
             runCatching {
-                if (showControls) {
+                if (showControls && !isTv) {
                     val target = cardFocus["playpause"] ?: cardFocus[orderedCards.first().id]
                     target?.requestFocus() ?: rootFocus.requestFocus()
                 } else {
@@ -745,8 +753,9 @@ fun PlayerScreen(
                     if (store.invertChannelKeys) onNext?.invoke() else onPrevious?.invoke()
                     true
                 }
+                // On a TV there is no bottom bar to move through, so the arrow keys always work on the picture.
                 KeyEvent.KEYCODE_DPAD_UP -> {
-                    if (!showControls) {
+                    if (!showControls || isTv) {
                         // Up goes to the next channel while watching.
                         goNext()
                         touch()
@@ -754,7 +763,7 @@ fun PlayerScreen(
                     } else false
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (!showControls) {
+                    if (!showControls || isTv) {
                         if (store.upDownZap) {
                             // "Up and Down: change channel".
                             goPrev()
@@ -768,12 +777,12 @@ fun PlayerScreen(
                     } else false
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (!showControls && store.leftRightZap) { goPrev(); true }
+                    if ((!showControls || isTv) && store.leftRightZap) { goPrev(); touch(); true }
                     else if (!showControls) { touch(); true }
                     else false
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (!showControls && store.leftRightZap) { goNext(); true }
+                    if ((!showControls || isTv) && store.leftRightZap) { goNext(); touch(); true }
                     else if (!showControls) { touch(); true }
                     else false
                 }
@@ -999,8 +1008,8 @@ fun PlayerScreen(
             }
         }
 
-        if (showControls && !inline) {
-            // Top bar: channel name and actions.
+        if ((showControls || loadingChannel) && !inline) {
+            // Top bar: channel name and actions. It shows while a channel loads.
             Row(
                 Modifier
                     .align(Alignment.TopStart)
@@ -1036,7 +1045,11 @@ fun PlayerScreen(
                         overflow = TextOverflow.Ellipsis,
                     )
                     val subtitle = buildString {
-                        if (store.showPlaylistAndGroup && channel.group.isNotBlank()) append(channel.group)
+                        if (loadingChannel) append("Loading…")
+                        if (store.showPlaylistAndGroup && channel.group.isNotBlank()) {
+                            if (isNotEmpty()) append("  ·  ")
+                            append(channel.group)
+                        }
                         val live = when {
                             !store.showStreamBadges -> null
                             videoHeight > 0 && qualityLabel == "Auto" -> "${videoHeight}p"
@@ -1082,8 +1095,8 @@ fun PlayerScreen(
                 )
             }
 
-            // Bottom bar: every playback control, one press away.
-            Row(
+            // Bottom bar: every playback control, one press away. It is not shown on a TV.
+            if (!isTv) Row(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()

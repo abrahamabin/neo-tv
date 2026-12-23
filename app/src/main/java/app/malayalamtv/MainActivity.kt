@@ -101,9 +101,14 @@ private fun MainTab.icon(): ImageVector = when (this) {
 class MainActivity : ComponentActivity() {
     /** Lets the app enter picture in picture when Home is pressed. */
     var onUserLeave: (() -> Boolean)? = null
+    /** Stops playback when the viewer leaves the app without picture in picture. */
+    var onLeaveApp: (() -> Unit)? = null
 
     override fun onUserLeaveHint() {
-        if (onUserLeave?.invoke() != true) super.onUserLeaveHint()
+        if (onUserLeave?.invoke() != true) {
+            onLeaveApp?.invoke()
+            super.onUserLeaveHint()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -293,6 +298,14 @@ fun App() {
         }
     }
 
+    // Leaving the app stops the channel. Picture-in-picture playback keeps going.
+    fun stopPlaybackForBackground() {
+        if (playing == null) return
+        playing = null
+        inline = false
+        fullscreen = false
+    }
+
     fun playChannel(channel: Channel) {
         store.lastChannelUrl = channel.url
         store.addRecent(channel.url)
@@ -395,10 +408,19 @@ fun App() {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                if (!tryPendingInstall() && languageChosen && store.refreshDue()) {
-                    refresh(showSpinner = false, forceCheck = false)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    if (!tryPendingInstall() && languageChosen && store.refreshDue()) {
+                        refresh(showSpinner = false, forceCheck = false)
+                    }
                 }
+                Lifecycle.Event.ON_STOP -> {
+                    // Stop the sound when the app leaves the screen. Keep it in picture in picture.
+                    val inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        activity?.isInPictureInPictureMode == true
+                    if (!inPip) stopPlaybackForBackground()
+                }
+                else -> {}
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -469,8 +491,14 @@ fun App() {
                     }.isSuccess
                 } else false
             }
+            act.onLeaveApp = { stopPlaybackForBackground() }
         }
-        onDispose { if (act != null) act.onUserLeave = null }
+        onDispose {
+            if (act != null) {
+                act.onUserLeave = null
+                act.onLeaveApp = null
+            }
+        }
     }
 
     // Ask for the PIN each time Settings opens, when the viewer turned the lock on.
