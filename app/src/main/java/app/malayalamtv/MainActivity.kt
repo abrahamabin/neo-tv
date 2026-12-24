@@ -324,6 +324,13 @@ fun App() {
         }
     }
 
+    // A channel link that failed for good goes into the dead list: the list hides it now,
+    // and the daily test tries the link again.
+    fun markChannelDead(failed: Channel) {
+        store.markChannelDead(failed.url)
+        applyChannelPrefs()
+    }
+
     // A channel that can't play is tried from the other playlists (same channel name).
     fun tryFailover(failed: Channel): Boolean {
         if (!store.failoverToOtherPlaylists) return false
@@ -337,6 +344,7 @@ fun App() {
                     plainChannelName(it.name).lowercase() == plain
             }
         if (alt == null) return false
+        markChannelDead(failed)
         playChannel(alt)
         return true
     }
@@ -354,7 +362,9 @@ fun App() {
         val index = cycle.indexOfFirst { it.url == failed.url }
         // The channels after the failed one, then the ones before it when "Loop lists" is on.
         val after = if (index < 0) cycle else cycle.drop(index + 1) + (if (store.wrapLists) cycle.take(index) else emptyList())
-        val next = after.firstOrNull { it.url != failed.url } ?: return false
+        val next = after.firstOrNull { it.url != failed.url }
+        markChannelDead(failed)
+        if (next == null) return false
         failedUrls = emptySet()
         playChannel(next)
         Toast.makeText(context, "${failed.name} could not play. Trying ${next.name}.", Toast.LENGTH_SHORT).show()
@@ -627,6 +637,7 @@ fun App() {
                     },
                     onFailover = { ch -> tryFailover(ch) },
                     onAutoNext = { ch -> tryNextOnFailure(ch) },
+                    onDead = { ch -> markChannelDead(ch) },
                     onHide = {
                         hideChannelWithToast(current)
                         closePlayer()
@@ -661,6 +672,7 @@ fun App() {
                             onEnterFullscreen = { fullscreen = true },
                             onFailover = { ch -> tryFailover(ch) },
                             onAutoNext = { ch -> tryNextOnFailure(ch) },
+                            onDead = { ch -> markChannelDead(ch) },
                             onHide = {
                                 hideChannelWithToast(current)
                                 closePlayer()

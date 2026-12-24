@@ -225,16 +225,21 @@ fun plainChannelName(name: String): String {
     return plain.ifEmpty { name.trim() }
 }
 
-/** True for channels tagged "[Not 24/7]" in the playlist: they do not play all day. */
-fun isPartTimeChannel(name: String): Boolean =
-    name.contains("[not 24/7]", ignoreCase = true)
+/**
+ * A "not 24/7" tag in any spelling: "[Not 24/7]", "(Not 24/7)", "Not 24x7", "NOT 24-7".
+ * A plain "24/7" or "24x7" name is a full-time channel and does not match.
+ */
+private val PART_TIME_TAG = Regex("""[\[(]?\s*\bnot[\s_-]*24\s*[/x×*-]\s*7\b\s*[\])]?""", RegexOption.IGNORE_CASE)
+
+/** True for channels marked "Not 24/7" in any spelling: they do not play all day, so they stay hidden. */
+fun isPartTimeChannel(name: String): Boolean = PART_TIME_TAG.containsMatchIn(name)
 
 private val QUALITY_TAG = Regex("""\s*\([^)]*\)\s*$""")
 
 /** The channel name without the quality tag: "Asianet News (1080p)" gives "asianet news". */
 fun baseChannelName(name: String): String {
     var plain = plainChannelName(name)
-    plain = plain.replace("[not 24/7]", "", ignoreCase = true).trim()
+    plain = PART_TIME_TAG.replace(plain, "").trim()
     plain = QUALITY_TAG.replace(plain, "").trim()
     return plain.lowercase()
 }

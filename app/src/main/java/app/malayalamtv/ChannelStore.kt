@@ -33,6 +33,9 @@ val LANGUAGES = listOf(
     LanguageOption("Assamese", "https://iptv-org.github.io/iptv/languages/asm.m3u"),
     LanguageOption("Bhojpuri", "https://iptv-org.github.io/iptv/languages/bho.m3u"),
     LanguageOption("Urdu", "https://iptv-org.github.io/iptv/languages/urd.m3u"),
+    LanguageOption("Odia", "https://iptv-org.github.io/iptv/languages/ori.m3u"),
+    LanguageOption("Nepali", "https://iptv-org.github.io/iptv/languages/nep.m3u"),
+    LanguageOption("Maithili", "https://iptv-org.github.io/iptv/languages/mai.m3u"),
 )
 
 /**
@@ -124,7 +127,7 @@ class ChannelStore(context: Context) {
 
     /** True after the viewer picked a language on the first open. */
     var languageChosen: Boolean
-        get() = prefs.getBoolean(KEY_LANGUAGE_CHOSEN, false)
+        get() = prefs.getBoolean(KEY_LANGUAGE_CHOSEN, LANGUAGE_CHOSEN_DEFAULT)
         set(value) {
             prefs.edit().putBoolean(KEY_LANGUAGE_CHOSEN, value).apply()
         }
@@ -799,12 +802,17 @@ class ChannelStore(context: Context) {
         }.toSet()
     }
 
-    /** Marks one dead channel as working, so it shows again until the next link test. */
-    fun markChannelWorking(url: String) {
+    private fun setChannelStatus(url: String, ok: Boolean) {
         val status = statusJson()
-        status.put(url, JSONObject().put("ok", true).put("at", System.currentTimeMillis()))
+        status.put(url, JSONObject().put("ok", ok).put("at", System.currentTimeMillis()))
         prefs.edit().putString(KEY_CHANNEL_STATUS, status.toString()).apply()
     }
+
+    /** Marks one channel link as dead after playback failed. The list hides it, and the daily test tries it again. */
+    fun markChannelDead(url: String) = setChannelStatus(url, false)
+
+    /** Marks one dead channel as working, so it shows again until the next link test. */
+    fun markChannelWorking(url: String) = setChannelStatus(url, true)
 
     /** Marks every dead channel as working again, so all of them show until the next link test. */
     fun markDeadChannelsWorking() {
@@ -1428,6 +1436,8 @@ class ChannelStore(context: Context) {
 
     companion object {
         const val DEFAULT_URL = "https://iptv-org.github.io/iptv/languages/mal.m3u"
+        /** False on first install, so the language screen shows before any playlist loads. */
+        const val LANGUAGE_CHOSEN_DEFAULT = false
         const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13; Mobile) NeoTV/1.0"
         const val DAY_MS = 24 * 60 * 60 * 1000L
         const val SPEED_TEST_URL = "https://speed.cloudflare.com/__down?bytes=1000000"

@@ -1913,7 +1913,7 @@ private fun ChannelsSection(
                                 }
                                 if (dead) {
                                     Text(
-                                        text = "Link is down. Hidden by the link test.",
+                                        text = "Link is down.",
                                         color = Color(0xFFFF5252),
                                         fontSize = 12.sp,
                                         maxLines = 1,
@@ -1956,7 +1956,7 @@ private fun ChannelsSection(
             ) { mode = "order" }
             ToggleRow(
                 title = "Hide channels that do not play",
-                caption = "The app tests every channel link when the playlist refreshes. On: channels that do not answer are hidden, and they show in Hidden channels with a red icon. Off: all channels stay in the list, even when a link is down for now. On by default.",
+                caption = "The app tests the channel links when the playlist refreshes, and a channel that fails to play is hidden at once. On: channels that do not work are hidden, and they show in Hidden channels with a red icon. Off: all channels stay in the list, even when a link is down for now. On by default.",
                 checked = hideDead,
                 onChange = {
                     hideDead = it

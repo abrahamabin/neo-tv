@@ -15,7 +15,16 @@ class ChannelLogicTest {
     fun partTimeChannelsAreHidden() {
         assertTrue(isPartTimeChannel("Real News Kerala (1080p) [Not 24/7]"))
         assertTrue(isPartTimeChannel("anand tv [not 24/7]"))
+        assertTrue(isPartTimeChannel("Kasargod Vision (576p) (Not 24/7)"))
+        assertTrue(isPartTimeChannel("News J (720p) NOT 24x7 HD"))
+        assertTrue(isPartTimeChannel("Shalom (Not-24/7)"))
+        assertTrue(isPartTimeChannel("Some TV [Not 24/7, evening only]"))
+        assertTrue(isPartTimeChannel("Some TV [ Not 24/7 ]"))
         assertFalse(isPartTimeChannel("Asianet News"))
+        // A name with 24x7 is a full-time channel and must stay in the list.
+        assertFalse(isPartTimeChannel("News Malayalam 24x7 (1080p)"))
+        assertFalse(isPartTimeChannel("Big TV 24x7 (1080p)"))
+        assertFalse(isPartTimeChannel("UTV HD 24x7 (1080i)"))
     }
 
     @Test
@@ -28,6 +37,8 @@ class ChannelLogicTest {
     fun baseChannelNameDropsQualityAndPartTimeTags() {
         assertEquals("asianet news", baseChannelName("Asianet News (1080p)"))
         assertEquals("asianet news", baseChannelName("Asianet News [Not 24/7] (1080p)"))
+        assertEquals("asianet news", baseChannelName("Asianet News (1080p) (Not 24/7)"))
+        assertEquals("asianet news", baseChannelName("Asianet News Not 24x7"))
     }
 
     @Test
@@ -105,7 +116,22 @@ class ChannelLogicTest {
     }
 
     @Test
+    fun firstInstallShowsTheLanguagePicker() {
+        // A fresh install must show the language screen before the channel list.
+        assertFalse(ChannelStore.LANGUAGE_CHOSEN_DEFAULT)
+    }
+
+    @Test
     fun malayalamOrderHasNoRepeats() {
         assertEquals(MALAYALAM_ORDER.size, MALAYALAM_ORDER.distinctBy { it.lowercase() }.size)
+    }
+
+    @Test
+    fun languageOptionsAreUniqueAndUsePlaylistLinks() {
+        assertEquals(LANGUAGES.size, LANGUAGES.map { it.name }.distinct().size)
+        assertEquals(LANGUAGES.size, LANGUAGES.map { it.url }.distinct().size)
+        assertTrue(LANGUAGES.all { it.url.startsWith("https://") && it.url.endsWith(".m3u") })
+        assertEquals("Malayalam", LANGUAGES.first().name)
+        assertTrue(LANGUAGES.map { it.name }.containsAll(listOf("Odia", "Nepali", "Maithili")))
     }
 }

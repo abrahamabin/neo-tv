@@ -177,6 +177,8 @@ fun PlayerScreen(
     onFailover: (Channel) -> Boolean = { false },
     /** Moves to the next channel in the list after the channel failed. True when it moved. */
     onAutoNext: ((Channel) -> Boolean)? = null,
+    /** Called when the channel link failed for good, so the app can mark the channel as dead. */
+    onDead: ((Channel) -> Unit)? = null,
     onHide: (() -> Unit)? = null,
     /** The channels OK → channel list offers over the playing channel. */
     playerChannels: List<Channel> = emptyList(),
@@ -363,6 +365,7 @@ fun PlayerScreen(
                         failureMessage = message
                         recovering = true
                     } else {
+                        onDead?.invoke(channel)
                         error = message
                     }
                 }

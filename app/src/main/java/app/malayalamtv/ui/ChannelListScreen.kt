@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
@@ -72,6 +73,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -224,8 +226,8 @@ fun ChannelListScreen(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
                     SearchField(query, onQueryChange)
-                    ListMeta(visible.size, shownGroup, error)
-                    ChannelBody(visible, channels, loading, favorites, bigLogos, logoStyle, twoLineNames, numbers, onPlay, onToggleFavorite, onHide)
+                    ListMeta(visible.size, shownGroup, if (channels.isEmpty()) null else error)
+                    ChannelBody(visible, channels, loading, favorites, bigLogos, logoStyle, twoLineNames, numbers, onPlay, onToggleFavorite, onHide, query = query, error = error, onRefresh = onRefresh)
                 }
             }
         } else {
@@ -259,8 +261,8 @@ fun ChannelListScreen(
                         )
                     }
                 }
-                ListMeta(visible.size, shownGroup, error)
-                ChannelBody(visible, channels, loading, favorites, bigLogos, logoStyle, twoLineNames, numbers, onPlay, onToggleFavorite, onHide)
+                ListMeta(visible.size, shownGroup, if (channels.isEmpty()) null else error)
+                ChannelBody(visible, channels, loading, favorites, bigLogos, logoStyle, twoLineNames, numbers, onPlay, onToggleFavorite, onHide, query = query, error = error, onRefresh = onRefresh)
             }
         }
     }
@@ -362,6 +364,34 @@ private fun SearchField(query: String, onQueryChange: (String) -> Unit) {
 }
 
 @Composable
+private fun RetryButton(onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val accent = LocalAppearance.current.accent
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (focused) accent.copy(alpha = 0.30f) else accent.copy(alpha = 0.16f),
+        border = BorderStroke(if (focused) 2.dp else 1.dp, accent.copy(alpha = if (focused) 1f else 0.5f)),
+        interactionSource = interaction,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("Try again", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
 private fun ListMeta(count: Int, group: String, error: String?) {
     Column(Modifier.padding(top = 8.dp, bottom = 2.dp)) {
         if (count > 0) {
@@ -395,6 +425,9 @@ private fun ChannelBody(
     onPlay: (Channel) -> Unit,
     onToggleFavorite: (String) -> Unit,
     onHide: (Channel) -> Unit,
+    query: String = "",
+    error: String? = null,
+    onRefresh: () -> Unit = {},
 ) {
     when {
         loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -405,14 +438,47 @@ private fun ChannelBody(
             }
         }
 
+        // The playlist could not load and the app has no saved copy: show the problem and a way to try again.
+        channels.isEmpty() && error != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.widthIn(max = 460.dp).padding(horizontal = 16.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.LinkOff,
+                    contentDescription = null,
+                    tint = Color(0xFFFF8A80),
+                    modifier = Modifier.size(40.dp),
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Could not load the channels",
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "$error\nCheck the internet connection, then try again.",
+                    color = Color(0xFFFF8A80),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 6.dp, bottom = 14.dp),
+                )
+                RetryButton(onClick = onRefresh)
+            }
+        }
+
         visible.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
-                text = if (channels.isEmpty()) {
-                    "No channels yet. Tap refresh to load the playlist."
-                } else {
-                    "No channels match your search."
+                text = when {
+                    channels.isEmpty() -> "No channels yet. Press refresh to load the playlist."
+                    query.isNotBlank() -> "No channels match your search."
+                    else -> "No channels here. Hidden channels and dead links stay out of the list."
                 },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
 
