@@ -124,7 +124,7 @@ class ChannelStore(context: Context) {
 
     /** True after the viewer picked a language on the first open. */
     var languageChosen: Boolean
-        get() = prefs.getBoolean(KEY_LANGUAGE_CHOSEN, true)
+        get() = prefs.getBoolean(KEY_LANGUAGE_CHOSEN, false)
         set(value) {
             prefs.edit().putBoolean(KEY_LANGUAGE_CHOSEN, value).apply()
         }
