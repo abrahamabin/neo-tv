@@ -422,31 +422,13 @@ fun App() {
 
     // On every app open: measure the network speed, then pick the links and the buffer size for it.
     // A good network gets Full HD 1080p links. A very slow network gets a lower version of each channel.
+    // The app does this without a message on screen.
     LaunchedEffect(languageChosen) {
         if (!languageChosen) return@LaunchedEffect
         val kbps = store.updateNetworkSpeed() ?: return@LaunchedEffect
-        val speed = if (kbps >= 1000) {
-            String.format(java.util.Locale.US, "%.1f Mbps", kbps / 1000.0)
-        } else {
-            "$kbps kbps"
-        }
         if (!store.bufferAutoSetDone) {
             store.bufferAutoSetDone = true
-            val preset = ChannelStore.bufferPresetForSpeed(kbps)
-            store.bufferPreset = preset
-            val names = listOf("Small", "Medium", "Large", "Very large")
-            Toast.makeText(
-                context,
-                "Network speed: $speed. Buffer size set to ${names[preset]}. You can change it in Settings → Playback.",
-                Toast.LENGTH_LONG,
-            ).show()
-        } else {
-            val quality = when (store.networkQualityTier) {
-                QUALITY_LOW -> "Low quality links"
-                QUALITY_MEDIUM -> "HD 720p links"
-                else -> "Full HD 1080p links"
-            }
-            Toast.makeText(context, "Network speed: $speed. $quality.", Toast.LENGTH_SHORT).show()
+            store.bufferPreset = ChannelStore.bufferPresetForSpeed(kbps)
         }
         // The Malayalam merged list picks its links for the measured speed, so merge it again when it changed.
         val latest = store.cachedAll()

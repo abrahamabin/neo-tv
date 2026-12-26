@@ -29,8 +29,8 @@ android {
         minSdk = 24
         targetSdk = 35
         // Keep the version code above 98 (old NeoTV 1.7.18), so TVs can upgrade to NeoTV 1.0.x.
-        versionCode = 113
-        versionName = "1.0.24"
+        versionCode = 114
+        versionName = "1.0.25"
     }
 
     signingConfigs {
