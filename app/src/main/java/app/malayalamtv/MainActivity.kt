@@ -215,7 +215,12 @@ fun App() {
             // Dead channels go away when the test ends, if the viewer turned that option on.
             if (loaded.isNotEmpty()) {
                 store.checkAliveSaved(forceCheck)
-                if (allChannels === loaded) channels = store.visibleChannels(loaded)
+                if (allChannels === loaded) {
+                    // The link test can change the Malayalam pick to another list's working link.
+                    val latest = store.cachedAll()
+                    allChannels = latest.ifEmpty { loaded }
+                    channels = store.visibleChannels(allChannels)
+                }
                 // Arms the daily dead-link test after the link status is known.
                 DailyRefresh.schedule(context, store)
             }
@@ -329,6 +334,14 @@ fun App() {
     fun markChannelDead(failed: Channel) {
         store.markChannelDead(failed.url)
         applyChannelPrefs()
+        // Malayalam: a dead link loses to another list's link for the same channel.
+        scope.launch {
+            val latest = store.cachedAll()
+            if (latest.isNotEmpty()) {
+                allChannels = latest
+                applyChannelPrefs()
+            }
+        }
     }
 
     // A channel that can't play is tried from the other playlists (same channel name).
@@ -407,25 +420,40 @@ fun App() {
         }
     }
 
-    // First open after installation: measure the network speed once and pick a buffer size for it.
+    // On every app open: measure the network speed, then pick the links and the buffer size for it.
+    // A good network gets Full HD 1080p links. A very slow network gets a lower version of each channel.
     LaunchedEffect(languageChosen) {
         if (!languageChosen) return@LaunchedEffect
-        if (store.bufferAutoSetDone) return@LaunchedEffect
-        store.bufferAutoSetDone = true
-        val kbps = store.measureSpeedKbps() ?: return@LaunchedEffect
-        val preset = ChannelStore.bufferPresetForSpeed(kbps)
-        store.bufferPreset = preset
+        val kbps = store.updateNetworkSpeed() ?: return@LaunchedEffect
         val speed = if (kbps >= 1000) {
             String.format(java.util.Locale.US, "%.1f Mbps", kbps / 1000.0)
         } else {
             "$kbps kbps"
         }
-        val names = listOf("Small", "Medium", "Large", "Very large")
-        Toast.makeText(
-            context,
-            "Network speed: $speed. Buffer size set to ${names[preset]}. You can change it in Settings → Playback.",
-            Toast.LENGTH_LONG,
-        ).show()
+        if (!store.bufferAutoSetDone) {
+            store.bufferAutoSetDone = true
+            val preset = ChannelStore.bufferPresetForSpeed(kbps)
+            store.bufferPreset = preset
+            val names = listOf("Small", "Medium", "Large", "Very large")
+            Toast.makeText(
+                context,
+                "Network speed: $speed. Buffer size set to ${names[preset]}. You can change it in Settings → Playback.",
+                Toast.LENGTH_LONG,
+            ).show()
+        } else {
+            val quality = when (store.networkQualityTier) {
+                QUALITY_LOW -> "Low quality links"
+                QUALITY_MEDIUM -> "HD 720p links"
+                else -> "Full HD 1080p links"
+            }
+            Toast.makeText(context, "Network speed: $speed. $quality.", Toast.LENGTH_SHORT).show()
+        }
+        // The Malayalam merged list picks its links for the measured speed, so merge it again when it changed.
+        val latest = store.cachedAll()
+        if (latest.isNotEmpty()) {
+            allChannels = latest
+            applyChannelPrefs()
+        }
     }
 
     // Check GitHub for a newer version each time the app opens.

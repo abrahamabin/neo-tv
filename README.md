@@ -29,7 +29,7 @@ An IPTV player for Indian language channels. Written from scratch with Kotlin, J
   - Play/pause, previous and next channel that cycle through the channel list, favorite, and channel info. The Menu key or a long press of OK opens More options, with favorite and hide.
   - Remote options (Settings → Remote control): Up goes to the next channel and Down opens the options, or both change channel. OK can open the channel list or show the info bar. On/off options for Left / Right channel change, looping lists, media buttons, and your own action for the remote's extra buttons. Option cards can be shown, hidden and reordered.
   - Aspect ratio (Fit, Fill, Zoom) for one channel or all channels, audio track, subtitles, quality, sleep timer (15 min to 2 hours) and picture in picture.
-  - On the first open after installation, the app measures the network speed once and picks a buffer size for it.
+  - On each open, the app measures the network speed. A good network gets the Full HD 1080p links. A slow network gets a lower version of each channel and a 720p picture cap. The first open also picks a buffer size for the measured speed.
   - Touch devices: swipe up or down on the left half of the picture for brightness, and on the right half for volume.
   - Default User-Agent, and a UDP proxy for `udp://` and `rtp://` channels.
   - Controls hide by themselves after the chosen time (3 to 8 seconds). Tap the picture to show them again.

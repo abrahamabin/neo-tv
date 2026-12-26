@@ -134,4 +134,199 @@ class ChannelLogicTest {
         assertEquals("Malayalam", LANGUAGES.first().name)
         assertTrue(LANGUAGES.map { it.name }.containsAll(listOf("Odia", "Nepali", "Maithili")))
     }
+
+    @Test
+    fun asianetMoviesComesAfterAsianetCinema() {
+        val cinema = MALAYALAM_ORDER.indexOf("Asianet Cinema")
+        val movies = MALAYALAM_ORDER.indexOf("Asianet Movies")
+        assertTrue(cinema >= 0)
+        assertTrue(movies > cinema)
+    }
+
+    @Test
+    fun mazhavilManoramaInternationalComesAfterMazhavilManorama() {
+        val hd = MALAYALAM_ORDER.indexOf("Mazhavil Manorama HD")
+        val sd = MALAYALAM_ORDER.indexOf("Mazhavil Manorama")
+        val international = MALAYALAM_ORDER.indexOf("Mazhavil Manorama International")
+        assertTrue(hd >= 0)
+        assertEquals(hd + 1, sd)
+        assertEquals(sd + 1, international)
+    }
+
+    @Test
+    fun englishLanguageChannelsAreHidden() {
+        fun ch(name: String, group: String) = Channel(name, "https://example.com/$name", group, null, null)
+        assertTrue(isEnglishLanguageChannel(ch("HBO (1080p)", "English Movies")))
+        assertTrue(isEnglishLanguageChannel(ch("CNN News18 (1080p)", "English News")))
+        assertTrue(isEnglishLanguageChannel(ch("Sony BBC Earth HD (HD)", "English Infotainment")))
+        assertFalse(isEnglishLanguageChannel(ch("Asianet News (576p)", "Malayalam News")))
+        assertFalse(isEnglishLanguageChannel(ch("Asianet News (576p)", "News")))
+        assertFalse(isEnglishLanguageChannel(ch("Flowers TV USA", "United States")))
+    }
+
+    @Test
+    fun janamTvAndMeWatchAreHiddenInMalayalam() {
+        assertTrue(isHiddenInMalayalam("Janam TV"))
+        assertTrue(isHiddenInMalayalam("Janam TV (576p)"))
+        assertTrue(isHiddenInMalayalam("Janam TV [Geo-locked] (720p)"))
+        assertTrue(isHiddenInMalayalam("meWATCH LIVE 1"))
+        assertTrue(isHiddenInMalayalam("meWATCH LIVE 1 (1080p)"))
+        assertFalse(isHiddenInMalayalam("Asianet News (576p)"))
+        assertFalse(isHiddenInMalayalam("Mazhavil Manorama HD (1080p)"))
+        assertEquals(2, MALAYALAM_HIDDEN.size)
+    }
+
+    @Test
+    fun qualityTierFollowsTheMeasuredSpeed() {
+        // Not measured: Full HD, as before.
+        assertEquals(QUALITY_HIGH, qualityTierForSpeed(0))
+        // Very slow network: lower version, not 1080p.
+        assertEquals(QUALITY_LOW, qualityTierForSpeed(500))
+        assertEquals(QUALITY_LOW, qualityTierForSpeed(1_999))
+        // Medium network: 720p.
+        assertEquals(QUALITY_MEDIUM, qualityTierForSpeed(2_000))
+        assertEquals(QUALITY_MEDIUM, qualityTierForSpeed(7_999))
+        // Good network: Full HD 1080p.
+        assertEquals(QUALITY_HIGH, qualityTierForSpeed(8_000))
+        assertEquals(QUALITY_HIGH, qualityTierForSpeed(50_000))
+    }
+
+    @Test
+    fun mergeChannelsPicksLinksForTheNetworkSpeed() {
+        fun row(name: String, url: String) = Channel(name, url, "News", null, null)
+        val rows = listOf(
+            row("Asianet News (1080p)", "https://a/1080"),
+            row("Asianet Movies (720p)", "https://a/720"),
+            row("Amrita TV (1080p)", "https://a/amrita1080"),
+            row("Asianet News (576p)", "https://b/576"),
+            row("Amrita TV (720p)", "https://a/amrita720"),
+            row("Kairali TV (1080p)", "https://a/kairali1080"),
+            row("Kairali TV (720p)", "https://b/kairali720"),
+        )
+        // A good network gets the 1080p links.
+        assertEquals(
+            listOf("https://a/1080", "https://a/720", "https://a/amrita1080", "https://a/kairali1080"),
+            mergeChannels(rows, qualityTier = QUALITY_HIGH).map { it.url },
+        )
+        // A medium network gets 720p, not 1080p. Asianet News has no 720p row, so its 576p row wins.
+        assertEquals(
+            listOf("https://b/576", "https://a/720", "https://a/amrita720", "https://b/kairali720"),
+            mergeChannels(rows, qualityTier = QUALITY_MEDIUM).map { it.url },
+        )
+        // A very slow network gets the lower version. With only 1080p and 720p rows, the 720p row wins.
+        assertEquals(
+            listOf("https://b/576", "https://a/720", "https://a/amrita720", "https://b/kairali720"),
+            mergeChannels(rows, qualityTier = QUALITY_LOW).map { it.url },
+        )
+        // A working link still beats a dead link.
+        val dead = setOf("https://b/576")
+        assertEquals(
+            "https://a/1080",
+            mergeChannels(rows, isDead = { it in dead }, qualityTier = QUALITY_LOW).first().url,
+        )
+    }
+
+    @Test
+    fun mergeChannelsPrefersAWorkingLink() {
+        fun row(name: String, url: String) = Channel(name, url, "News", null, null)
+        val dead = setOf("https://a/1", "https://a/2")
+        val merged = mergeChannels(
+            listOf(
+                row("Asianet News (1080p)", "https://a/1"),
+                row("Amrita TV (720p)", "https://a/2"),
+                row("Asianet News (576p)", "https://b/1"),
+                row("Amrita TV (1080p)", "https://b/2"),
+            ),
+            isDead = { it in dead },
+        )
+        // The working 576p link beats the dead 1080p link.
+        assertEquals(listOf("Asianet News (576p)", "Amrita TV (1080p)"), merged.map { it.name })
+        assertEquals(listOf("https://b/1", "https://b/2"), merged.map { it.url })
+        // When every link of a channel failed, the best quality row stays, so the dead filter hides it.
+        val allDead = mergeChannels(
+            listOf(row("Asianet News (576p)", "https://a/1"), row("Asianet News (1080p)", "https://b/1")),
+            isDead = { true },
+        )
+        assertEquals(listOf("Asianet News (1080p)"), allDead.map { it.name })
+    }
+
+    @Test
+    fun malayalamSourcesAreMerged() {
+        // The picked Malayalam playlist and two extra public lists. The streamline list link is dead (HTTP 404).
+        assertEquals(2, MALAYALAM_EXTRA_SOURCES.size)
+        assertTrue(MALAYALAM_EXTRA_SOURCES.none { it.second.contains("open-tv-atlas", ignoreCase = true) })
+        assertTrue(MALAYALAM_EXTRA_SOURCES.none { it.second.contains("streamline", ignoreCase = true) })
+        assertTrue(MALAYALAM_EXTRA_SOURCES.all { it.second.startsWith("https://") && it.second.endsWith(".m3u") })
+        assertEquals(MALAYALAM_EXTRA_SOURCES.size, MALAYALAM_EXTRA_SOURCES.map { it.second }.distinct().size)
+    }
+
+    @Test
+    fun channelMatchKeyFindsTheSameChannelInOtherSpellings() {
+        assertEquals(channelMatchKey("Asianet"), channelMatchKey("Asianet HD (1080p)"))
+        assertEquals(channelMatchKey("Mazhavil Manorama (576p)"), channelMatchKey("Mazhavil Manorama HD (1080p)"))
+        assertEquals(channelMatchKey("City Channel (1080p)"), channelMatchKey("City Channel HD"))
+        assertEquals(channelMatchKey("Vision"), channelMatchKey("Vision (India) (576p)"))
+        assertEquals(channelMatchKey("Shalom Global (1080p)"), channelMatchKey("Shalom (Global)"))
+        assertEquals(channelMatchKey("Anand TV"), channelMatchKey("Anand TV (United Kingdom) (720p) [Not 24/7]"))
+        assertEquals(channelMatchKey("News Malayalam 24x7"), channelMatchKey("News Malayalam 24x7 (1080p)"))
+    }
+
+    @Test
+    fun differentChannelsStayApart() {
+        assertTrue(channelMatchKey("Shalom") != channelMatchKey("Shalom Global"))
+        assertTrue(channelMatchKey("Shalom") != channelMatchKey("Shalom (Global)"))
+        assertTrue(channelMatchKey("Asianet Cinema") != channelMatchKey("Asianet Movies"))
+        assertTrue(channelMatchKey("Asianet HD") != channelMatchKey("Asianet Middle East"))
+        assertTrue(channelMatchKey("Kairali TV") != channelMatchKey("Kairali News"))
+        assertTrue(channelMatchKey("Flowers TV USA") != channelMatchKey("Flowers TV"))
+        assertTrue(channelMatchKey("UTV HD 24x7") != channelMatchKey("UTV Palakkad"))
+        assertTrue(channelMatchKey("Big TV 24x7 (1080p)") != channelMatchKey("News Malayalam 24x7 (1080p)"))
+    }
+
+    @Test
+    fun qualityScorePrefersFullHd() {
+        assertTrue(channelQualityScore("Asianet News (1080p)") > channelQualityScore("Asianet HD (1080i)"))
+        assertTrue(channelQualityScore("Asianet HD (1080i)") > channelQualityScore("Amrita TV (720p)"))
+        assertTrue(channelQualityScore("Amrita TV (720p)") > channelQualityScore("24 News (576p)"))
+        assertTrue(channelQualityScore("24 News (576p)") > channelQualityScore("Flowers TV USA (396p)"))
+        assertTrue(channelQualityScore("Flowers TV USA (396p)") > channelQualityScore("Asianet News"))
+        assertEquals(0, channelQualityScore("Asianet News"))
+    }
+
+    @Test
+    fun mergeChannelsKeepsOneRowWithTheBestQuality() {
+        fun row(name: String, url: String) = Channel(name, url, "News", null, null)
+        val merged = mergeChannels(
+            listOf(
+                row("Asianet News (576p)", "https://a/1"),
+                row("Amrita TV (720p)", "https://a/2"),
+                row("Asianet News (1080p)", "https://b/1"),
+                row("Asianet News", "https://c/1"),
+                row("Amrita TV (720p)", "https://b/2"),
+            ),
+        )
+        assertEquals(listOf("Asianet News (1080p)", "Amrita TV (720p)"), merged.map { it.name })
+        // A tie keeps the earlier row: the 720p Amrita row from the first list.
+        assertEquals(listOf("https://b/1", "https://a/2"), merged.map { it.url })
+    }
+
+    @Test
+    fun mergeChannelsKeepsPartTimeNamesAndFirstPlace() {
+        fun row(name: String, url: String) = Channel(name, url, "News", null, null)
+        val merged = mergeChannels(
+            listOf(
+                row("Kite Victers (720p) [Not 24/7]", "https://a/1"),
+                row("Kaumudy TV (720p)", "https://b/1"),
+                row("Kite Victers", "https://c/1"),
+                row("Mathrubhumi News (720p)", "https://a/2"),
+                row("Mathrubhumi News (1080p)", "https://b/2"),
+            ),
+        )
+        assertEquals(
+            listOf("Kite Victers (720p) [Not 24/7]", "Kaumudy TV (720p)", "Mathrubhumi News (1080p)"),
+            merged.map { it.name },
+        )
+        // The part-time mark stays, so the filter still hides it.
+        assertTrue(isPartTimeChannel(merged.first().name))
+    }
 }

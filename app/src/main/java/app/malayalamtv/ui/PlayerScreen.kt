@@ -120,6 +120,9 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import app.malayalamtv.Channel
 import app.malayalamtv.ChannelStore
+import app.malayalamtv.QUALITY_HIGH
+import app.malayalamtv.QUALITY_LOW
+import app.malayalamtv.QUALITY_MEDIUM
 import app.malayalamtv.channelKey
 import app.malayalamtv.LocalAppearance
 import app.malayalamtv.RemoteButtons
@@ -219,7 +222,9 @@ fun PlayerScreen(
     }
 
     val variant = tryIndex.coerceIn(0, variants.lastIndex)
-    val player = remember(playUrl, variant, reload) {
+    // The video quality follows the network speed measured on app open. "Always highest quality" wins.
+    val qualityTier = if (store.alwaysHighestQuality) QUALITY_HIGH else store.networkQualityTier
+    val player = remember(playUrl, variant, reload, qualityTier) {
         val headers = LinkedHashMap<String, String>()
         channel.headers.forEach { (k, v) -> if (!k.equals("User-Agent", ignoreCase = true)) headers[k] = v }
         if (!channel.referrer.isNullOrBlank() && headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
@@ -260,9 +265,17 @@ fun PlayerScreen(
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
+        val trackSelector = DefaultTrackSelector(context).apply {
+            // A lower-quality version of the channel's master link plays on a slow network,
+            // for example 720p instead of the Full HD 1080p picture.
+            when (qualityTier) {
+                QUALITY_LOW -> setParameters(buildUponParameters().setMaxVideoSize(854, 480))
+                QUALITY_MEDIUM -> setParameters(buildUponParameters().setMaxVideoSize(1280, 720))
+            }
+        }
         ExoPlayer.Builder(context, renderers)
             .setLoadControl(loadControl)
-            .setTrackSelector(DefaultTrackSelector(context))
+            .setTrackSelector(trackSelector)
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, true)
             .setWakeMode(C.WAKE_MODE_NETWORK)

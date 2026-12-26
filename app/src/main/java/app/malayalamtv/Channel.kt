@@ -244,6 +244,108 @@ fun baseChannelName(name: String): String {
     return plain.lowercase()
 }
 
+private val BRACKET_TAG = Regex("""\[[^\]]*]""")
+private val QUALITY_PAREN = Regex("""\(\s*\d{3,4}\s*[pi]\b[^)]*\)""", RegexOption.IGNORE_CASE)
+private val HD_PAREN = Regex("""\(\s*(?:hd|sd|fhd|uhd|4k)\s*\)""", RegexOption.IGNORE_CASE)
+private val PLACE_PAREN = Regex("""\(\s*(?:united kingdom|canada|india|palakkad|mcv|uk|usa)\s*\)""", RegexOption.IGNORE_CASE)
+private val TRAILING_HD = Regex("""\s+hd$""", RegexOption.IGNORE_CASE)
+private val NON_NAME_CHARS = Regex("""[^a-z0-9]+""")
+private val QUALITY_HEIGHT = Regex("""(\d{3,4})\s*([pi])\b""", RegexOption.IGNORE_CASE)
+
+/**
+ * The key that finds the same channel in other playlists. Quality tags, "HD", bracket notes like
+ * "[Geo-locked]" and place notes like "(India)" do not count: "Asianet HD (1080p)" and "Asianet" give "asianet".
+ */
+fun channelMatchKey(name: String): String {
+    var s = plainChannelName(name).lowercase()
+    s = BRACKET_TAG.replace(s, " ")
+    s = QUALITY_PAREN.replace(s, " ")
+    s = HD_PAREN.replace(s, " ")
+    s = PLACE_PAREN.replace(s, " ")
+    s = NON_NAME_CHARS.replace(s, " ")
+    s = NAME_SPACES.replace(s.trim(), " ")
+    return TRAILING_HD.replace(s, "").trim()
+}
+
+/** Picture quality of a channel name: "1080p" is 2161, "1080i" is 2160, "720p" is 1441, and no tag is 0. */
+fun channelQualityScore(name: String): Int {
+    val m = QUALITY_HEIGHT.find(name) ?: return 0
+    val height = m.groupValues[1].toIntOrNull() ?: return 0
+    val progressive = m.groupValues[2].equals("p", ignoreCase = true)
+    return height * 2 + if (progressive) 1 else 0
+}
+
+/** Link quality for a slow network: pick the lower version, not 1080p. */
+const val QUALITY_LOW = 0
+/** Link quality for a medium network: 720p. */
+const val QUALITY_MEDIUM = 1
+/** Link quality for a good network: Full HD 1080p. */
+const val QUALITY_HIGH = 2
+
+/** The quality tier for a measured network speed in kilobits per second. 0 = not measured: Full HD. */
+fun qualityTierForSpeed(kbps: Long): Int = when {
+    kbps <= 0 -> QUALITY_HIGH
+    kbps < 2_000 -> QUALITY_LOW
+    kbps < 8_000 -> QUALITY_MEDIUM
+    else -> QUALITY_HIGH
+}
+
+/**
+ * True when [newScore] is a better picture quality than [oldScore] for [tier].
+ * Full HD picks the highest quality. Medium picks up to 720p. Low picks up to 576p.
+ * When every choice is above the limit, the lowest one wins, so a slow network gets the lightest link.
+ */
+fun betterQualityForTier(tier: Int, newScore: Int, oldScore: Int): Boolean {
+    val cap = when (tier) {
+        QUALITY_LOW -> 1153 // 576p
+        QUALITY_MEDIUM -> 1441 // 720p
+        else -> return newScore > oldScore
+    }
+    val newFits = newScore <= cap
+    val oldFits = oldScore <= cap
+    return when {
+        newFits && oldFits -> newScore > oldScore
+        newFits -> true
+        oldFits -> false
+        else -> newScore < oldScore
+    }
+}
+
+/**
+ * Combines playlists into one list without duplicate channels. Rows of the same channel become one row:
+ * a working link wins over a link that failed the link test ([isDead]), then the picture quality for the
+ * measured network speed ([qualityTier]) wins: Full HD for a good network, a lower version for a slow one.
+ * The earlier row wins a tie. Each channel keeps the place of its first row, so the order of the first playlist stays.
+ */
+fun mergeChannels(
+    rows: List<Channel>,
+    isDead: (String) -> Boolean = { false },
+    qualityTier: Int = QUALITY_HIGH,
+): List<Channel> {
+    class Pick(val index: Int, var channel: Channel, var dead: Boolean, var score: Int)
+    val picks = LinkedHashMap<String, Pick>()
+    rows.forEachIndexed { index, channel ->
+        val key = channelMatchKey(channel.name).ifEmpty { channel.url }
+        val dead = isDead(channel.url)
+        val score = channelQualityScore(channel.name)
+        val old = picks[key]
+        if (old == null) {
+            picks[key] = Pick(index, channel, dead, score)
+        } else if (dead != old.dead) {
+            // A working link beats a dead link, also when the dead link has a better picture quality.
+            if (!dead) {
+                old.channel = channel
+                old.dead = dead
+                old.score = score
+            }
+        } else if (betterQualityForTier(qualityTier, score, old.score)) {
+            old.channel = channel
+            old.score = score
+        }
+    }
+    return picks.values.sortedBy { it.index }.map { it.channel }
+}
+
 /** A row that only separates the list ("##### SPORTS #####", "------"), not a channel. */
 fun isSeparatorName(name: String): Boolean {
     val t = name.trim()

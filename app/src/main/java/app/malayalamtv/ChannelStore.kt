@@ -39,6 +39,29 @@ val LANGUAGES = listOf(
 )
 
 /**
+ * Extra public Malayalam lists. They load with the Malayalam main playlist and merge into one list:
+ * the same channel shows once, with its best picture quality.
+ */
+val MALAYALAM_EXTRA_SOURCES = listOf(
+    "binief/iptv-url" to "https://raw.githubusercontent.com/binief/iptv-url/main/malayalam.m3u",
+    "nexonic-iptv" to "https://raw.githubusercontent.com/nexonic-technologies/nexonic-iptv/main/playlists/languages/ml.m3u",
+)
+private const val MALAYALAM_EXTRA_ID = "malayalam-extra-"
+
+/** English-language groups in the extra Malayalam lists (HBO, NDTV 24x7 and so on) stay out of the merged list. */
+private val ENGLISH_GROUP = Regex("""\benglish\b""", RegexOption.IGNORE_CASE)
+
+/** True for a channel in an English-language group, such as "English Movies" or "English News". */
+fun isEnglishLanguageChannel(channel: Channel): Boolean = ENGLISH_GROUP.containsMatchIn(channel.group)
+
+/** Channels kept out of the Malayalam list, also when a playlist has them. */
+val MALAYALAM_HIDDEN = listOf("Janam TV", "meWATCH LIVE 1")
+private val MALAYALAM_HIDDEN_KEYS = MALAYALAM_HIDDEN.map { channelMatchKey(it) }.toSet()
+
+/** True for a channel in [MALAYALAM_HIDDEN], in any spelling: "Janam TV (576p)", "meWATCH LIVE 1 (1080p)". */
+fun isHiddenInMalayalam(name: String): Boolean = channelMatchKey(name) in MALAYALAM_HIDDEN_KEYS
+
+/**
  * The default channel order for the Malayalam language. These channels come first in this order.
  * All other channels stay after them in playlist order, also when a dead channel comes back.
  */
@@ -53,11 +76,13 @@ val MALAYALAM_ORDER = listOf(
     "News Malayalam 24x7",
     "Raj News Malayalam",
     "Media One",
+    "Asianet Cinema",
     "Asianet Movies",
     "Asianet Middle East",
     "Kerala Vision",
-    "Asianet Cinema",
     "Mazhavil Manorama HD",
+    "Mazhavil Manorama",
+    "Mazhavil Manorama International",
     "Asianet HD",
     "Sun Surya HD",
     "Flowers TV USA",
@@ -92,7 +117,6 @@ val MALAYALAM_ORDER = listOf(
     "South Vision",
     "MTA7 Asia",
     "AJ Net News",
-    "Mazhavil Manorama",
     "CCV",
     "Swantham",
     "Potta-Divine TV USA",
@@ -253,6 +277,17 @@ class ChannelStore(context: Context) {
         set(value) {
             prefs.edit().putBoolean(KEY_HIGHEST, value).apply()
         }
+
+    /** Last measured network speed in kilobits per second. 0 = not measured yet. */
+    var networkKbps: Long
+        get() = prefs.getLong(KEY_NETWORK_KBPS, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_NETWORK_KBPS, value.coerceAtLeast(0L)).apply()
+        }
+
+    /** The link quality the measured network speed can carry: low, medium (720p) or high (1080p). */
+    val networkQualityTier: Int
+        get() = qualityTierForSpeed(networkKbps)
 
     var preferSoftwareVideo: Boolean
         get() = prefs.getBoolean(KEY_SOFTWARE_VIDEO, false)
@@ -1186,8 +1221,12 @@ class ChannelStore(context: Context) {
         saveCustom(list)
     }
 
-    /** The channels saved for one playlist. */
-    fun channelsOfPlaylist(playlist: Playlist): List<Channel> = readCache(cacheFile(playlist.id))
+    /** The channels saved for one playlist. The Malayalam main playlist includes its extra lists, merged. */
+    fun channelsOfPlaylist(playlist: Playlist): List<Channel> {
+        if (playlist.id != "malayalam" || chosenLanguage != "Malayalam") return readCache(cacheFile(playlist.id))
+        val rows = listOf(playlist).plus(extraPlaylists()).flatMap { readCache(cacheFile(it.id)) }
+        return mergeMalayalamChannels(rows)
+    }
 
     /** How many channels the playlist had at its last update. */
     fun playlistCount(id: String): Int? = runCatching {
@@ -1218,9 +1257,32 @@ class ChannelStore(context: Context) {
         prefs.edit().putString(KEY_CUSTOM, array.toString()).apply()
     }
 
-    /** The main playlist for the picked language, then every custom playlist. */
+    /** The extra Malayalam lists. They are on when the main playlist is on. */
+    private fun extraPlaylists(): List<Playlist> = MALAYALAM_EXTRA_SOURCES.mapIndexed { index, (name, url) ->
+        Playlist(MALAYALAM_EXTRA_ID + (index + 1), name, url, enabled = mainPlaylistEnabled)
+    }
+
+    /** True when the merged Malayalam list is in use: Malayalam picked and the main playlist on. */
+    private fun mergeMalayalam(): Boolean = chosenLanguage == "Malayalam" && mainPlaylistEnabled
+
+    /**
+     * One row per Malayalam channel from all its lists. English-language channels and the set-aside
+     * channels [MALAYALAM_HIDDEN] are left out. A link that failed the link test loses to a working one.
+     */
+    private fun mergeMalayalamChannels(channels: List<Channel>): List<Channel> {
+        val dead = deadChannelUrls()
+        val rows = channels.filterNot { isEnglishLanguageChannel(it) || isHiddenInMalayalam(it.name) }
+        // A good network gets the 1080p links. A slow network gets a lower version of the same channel.
+        return mergeChannels(rows, isDead = { it in dead }, qualityTier = networkQualityTier)
+    }
+
+    /** Every saved channel row from the playlists that are on, before merging. */
+    private fun savedRows(): List<Channel> = enabledPlaylists().flatMap { readCache(cacheFile(it.id)) }
+
+    /** The main playlist for the picked language, then its extra Malayalam lists, then every custom playlist. */
     fun allPlaylists(): List<Playlist> = buildList {
         add(Playlist("malayalam", chosenLanguage, playlistUrl, enabled = mainPlaylistEnabled))
+        if (chosenLanguage == "Malayalam") addAll(extraPlaylists())
         addAll(customPlaylists())
     }
 
@@ -1229,7 +1291,8 @@ class ChannelStore(context: Context) {
 
     /** Channels saved from the last successful load. Empty when the app has no copy yet. */
     suspend fun cachedAll(): List<Channel> = withContext(Dispatchers.IO) {
-        enabledPlaylists().flatMap { readCache(cacheFile(it.id)) }
+        val channels = savedRows()
+        if (mergeMalayalam()) mergeMalayalamChannels(channels) else channels
     }
 
     /**
@@ -1257,9 +1320,11 @@ class ChannelStore(context: Context) {
                     }
                 }
         }
+        val merged = if (mergeMalayalam()) mergeMalayalamChannels(channels) else channels
+        if (mergeMalayalam()) meta.put("malayalam", JSONObject().put("count", merged.size).put("at", now))
         prefs.edit().putString(KEY_PLAYLIST_META, meta.toString()).apply()
         lastRefreshAt = now
-        channels to problems
+        merged to problems
     }
 
     /**
@@ -1271,6 +1336,14 @@ class ChannelStore(context: Context) {
         try {
             val channels = cachedAll()
             if (channels.isNotEmpty()) runCatching { checkAlive(channels, force) }
+            if (!mergeMalayalam()) return@withContext
+            // When a chosen Malayalam link fails, the merge picks another list's link for that channel.
+            // Test the new picks too, so the list shows a working link when one exists.
+            for (pass in 0..MALAYALAM_EXTRA_SOURCES.size) {
+                val untested = cachedAll().filter { statusTime(it.url) == 0L }
+                if (untested.isEmpty()) break
+                runCatching { checkAlive(untested, force = false) }
+            }
         } finally {
             aliveCheckLock.unlock()
         }
@@ -1285,7 +1358,8 @@ class ChannelStore(context: Context) {
         try {
             val dead = deadChannelUrls()
             if (dead.isEmpty()) return@withContext
-            val all = cachedAll()
+            // Test dead links from every list, also the links the merged list does not pick now.
+            val all = if (mergeMalayalam()) savedRows() else cachedAll()
             val channels = all.filter { it.url in dead }
             if (channels.isEmpty()) {
                 // These dead links are not in the playlists any more, so they need no more tests.
@@ -1299,8 +1373,18 @@ class ChannelStore(context: Context) {
     }
 
     /**
+     * Measures the network speed on app open and saves it, so the next merge picks links for it.
+     * Returns the speed in kilobits per second. Null when the test fails.
+     */
+    suspend fun updateNetworkSpeed(): Long? {
+        val kbps = measureSpeedKbps() ?: return null
+        networkKbps = kbps
+        return kbps
+    }
+
+    /**
      * Downloads a small test file and returns the network speed in kilobits per second.
-     * The app calls this once on the first open to pick a buffer size. Null when the test fails.
+     * The app calls this on each open to pick the link quality and the buffer size. Null when the test fails.
      */
     suspend fun measureSpeedKbps(): Long? = withContext(Dispatchers.IO) {
         runCatching {
@@ -1336,6 +1420,10 @@ class ChannelStore(context: Context) {
     private fun statusJson(): JSONObject = runCatching {
         JSONObject(prefs.getString(KEY_CHANNEL_STATUS, null) ?: "{}")
     }.getOrDefault(JSONObject())
+
+    /** Time of the last link test of [url], or 0 when the link was never tested. */
+    private fun statusTime(url: String): Long =
+        runCatching { statusJson().getJSONObject(url).getLong("at") }.getOrDefault(0L)
 
     /** True when the channel link answers with an HTTP success or redirect. */
     private fun probe(client: OkHttpClient, channel: Channel): Boolean {
@@ -1460,7 +1548,7 @@ class ChannelStore(context: Context) {
         private val SYNC_SKIP_KEYS = setOf(
             "last_channel", "last_refresh_at", "last_group", "channel_status", "recent_channels", "playlist_meta",
             "recent_searches", "buffer_auto_set", "language_chosen", "pin_hash", "lock_settings", "tmdb_key",
-            "update_skipped_version",
+            "update_skipped_version", "network_kbps",
         )
         private const val KEY_URL = "playlist_url"
         private const val KEY_FAVORITES = "favorites"
@@ -1482,6 +1570,7 @@ class ChannelStore(context: Context) {
         private const val KEY_BUFFER = "buffer_preset"
         private const val KEY_BUFFER_AUTO_SET = "buffer_auto_set"
         private const val KEY_HIGHEST = "always_highest_quality"
+        private const val KEY_NETWORK_KBPS = "network_kbps"
         private const val KEY_SOFTWARE_VIDEO = "prefer_software_video"
         private const val KEY_TOUCH_GESTURES = "touch_side_gestures"
         private const val KEY_UPDOWN_ZAP = "updown_zap"
