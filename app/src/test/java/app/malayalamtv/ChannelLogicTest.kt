@@ -311,6 +311,36 @@ class ChannelLogicTest {
     }
 
     @Test
+    fun mergeChannelsShowsOneDDTamilForTheNetworkSpeed() {
+        fun row(name: String, url: String) = Channel(name, url, "General", null, null)
+        val rows = listOf(
+            row("DD Tamil (576p)", "https://a/576"),
+            row("DD Tamil HD (1080p)", "https://b/1080"),
+        )
+        assertEquals(listOf("https://b/1080"), mergeChannels(rows, qualityTier = QUALITY_HIGH).map { it.url })
+        assertEquals(listOf("https://a/576"), mergeChannels(rows, qualityTier = QUALITY_MEDIUM).map { it.url })
+        assertEquals(listOf("https://a/576"), mergeChannels(rows, qualityTier = QUALITY_LOW).map { it.url })
+    }
+
+    @Test
+    fun categoryRankPutsMoviesFirstAndReligiousLast() {
+        assertEquals(0, categoryRank("Movies"))
+        assertEquals(0, categoryRank("Classic;Movies"))
+        assertEquals(1, categoryRank("Entertainment"))
+        assertEquals(1, categoryRank("Entertainment;Family;General"))
+        assertEquals(2, categoryRank("News"))
+        assertEquals(3, categoryRank("Music"))
+        assertEquals(3, categoryRank("General"))
+        assertEquals(4, categoryRank("Religious"))
+        assertEquals(4, categoryRank("Culture;Religious"))
+        val groups = listOf("Religious", "News", "Music", "Entertainment", "Movies", "General", "Religious")
+        assertEquals(
+            listOf("Movies", "Entertainment", "News", "Music", "General", "Religious", "Religious"),
+            groups.sortedBy { categoryRank(it) },
+        )
+    }
+
+    @Test
     fun mergeChannelsKeepsPartTimeNamesAndFirstPlace() {
         fun row(name: String, url: String) = Channel(name, url, "News", null, null)
         val merged = mergeChannels(

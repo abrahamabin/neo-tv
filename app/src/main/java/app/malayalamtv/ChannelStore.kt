@@ -951,7 +951,11 @@ class ChannelStore(context: Context) {
                     rank[baseChannelName(name)] ?: Int.MAX_VALUE
                 }
             }
-            else -> shown
+            else -> {
+                // Other languages: movies first, then entertainment, then news, and religious last.
+                // The sort is stable, so the other groups keep playlist order between news and religious.
+                shown.sortedBy { categoryRank(it.second.group) }
+            }
         }
         return sorted.map { it.second }
     }
@@ -1265,6 +1269,18 @@ class ChannelStore(context: Context) {
     /** True when the merged Malayalam list is in use: Malayalam picked and the main playlist on. */
     private fun mergeMalayalam(): Boolean = chosenLanguage == "Malayalam" && mainPlaylistEnabled
 
+    /** True when a language other than Malayalam is picked and the main playlist is on. */
+    private fun pickedLanguageMainOn(): Boolean = chosenLanguage != "Malayalam" && mainPlaylistEnabled
+
+    /**
+     * One row per channel in the picked language playlist for the measured network speed, as in Malayalam.
+     * For example, "DD Tamil (576p)" and "DD Tamil HD (1080p)" become one row. Custom playlists keep their rows.
+     */
+    private fun mergedLanguageChannels(mainRows: List<Channel>, otherRows: List<Channel>): List<Channel> {
+        val dead = deadChannelUrls()
+        return mergeChannels(mainRows, isDead = { it in dead }, qualityTier = networkQualityTier) + otherRows
+    }
+
     /**
      * One row per Malayalam channel from all its lists. English-language channels and the set-aside
      * channels [MALAYALAM_HIDDEN] are left out. A link that failed the link test loses to a working one.
@@ -1291,8 +1307,14 @@ class ChannelStore(context: Context) {
 
     /** Channels saved from the last successful load. Empty when the app has no copy yet. */
     suspend fun cachedAll(): List<Channel> = withContext(Dispatchers.IO) {
-        val channels = savedRows()
-        if (mergeMalayalam()) mergeMalayalamChannels(channels) else channels
+        when {
+            mergeMalayalam() -> mergeMalayalamChannels(savedRows())
+            pickedLanguageMainOn() -> mergedLanguageChannels(
+                mainRows = readCache(cacheFile("malayalam")),
+                otherRows = enabledPlaylists().filter { it.id != "malayalam" }.flatMap { readCache(cacheFile(it.id)) },
+            )
+            else -> savedRows()
+        }
     }
 
     /**
@@ -1302,25 +1324,28 @@ class ChannelStore(context: Context) {
      */
     suspend fun refreshAll(): Pair<List<Channel>, List<String>> = withContext(Dispatchers.IO) {
         val problems = ArrayList<String>()
-        val channels = ArrayList<Channel>()
+        val mainRows = ArrayList<Channel>()
+        val otherRows = ArrayList<Channel>()
         val meta = metaJson()
         val now = System.currentTimeMillis()
         for (playlist in enabledPlaylists()) {
-            fetch(playlist)
-                .onSuccess {
-                    channels.addAll(it)
-                    meta.put(playlist.id, JSONObject().put("count", it.size).put("at", now))
+            val result = fetch(playlist)
+            val rows = result.getOrNull() ?: run {
+                problems.add("${playlist.name}: ${result.exceptionOrNull()?.message ?: "could not load the playlist"}")
+                val saved = readCache(cacheFile(playlist.id))
+                if (saved.isNotEmpty() && !playlist.local) {
+                    meta.put(playlist.id, JSONObject().put("count", saved.size).put("at", now))
                 }
-                .onFailure { e ->
-                    problems.add("${playlist.name}: ${e.message ?: "could not load the playlist"}")
-                    val saved = readCache(cacheFile(playlist.id))
-                    channels.addAll(saved)
-                    if (saved.isNotEmpty() && !playlist.local) {
-                        meta.put(playlist.id, JSONObject().put("count", saved.size).put("at", now))
-                    }
-                }
+                saved
+            }
+            if (result.isSuccess) meta.put(playlist.id, JSONObject().put("count", rows.size).put("at", now))
+            if (playlist.id == "malayalam") mainRows.addAll(rows) else otherRows.addAll(rows)
         }
-        val merged = if (mergeMalayalam()) mergeMalayalamChannels(channels) else channels
+        val merged = when {
+            mergeMalayalam() -> mergeMalayalamChannels(mainRows + otherRows)
+            pickedLanguageMainOn() -> mergedLanguageChannels(mainRows, otherRows)
+            else -> mainRows + otherRows
+        }
         if (mergeMalayalam()) meta.put("malayalam", JSONObject().put("count", merged.size).put("at", now))
         prefs.edit().putString(KEY_PLAYLIST_META, meta.toString()).apply()
         lastRefreshAt = now
@@ -1336,10 +1361,11 @@ class ChannelStore(context: Context) {
         try {
             val channels = cachedAll()
             if (channels.isNotEmpty()) runCatching { checkAlive(channels, force) }
-            if (!mergeMalayalam()) return@withContext
-            // When a chosen Malayalam link fails, the merge picks another list's link for that channel.
+            if (!mergeMalayalam() && !pickedLanguageMainOn()) return@withContext
+            // When a chosen link fails, the merge picks another link for that channel.
             // Test the new picks too, so the list shows a working link when one exists.
-            for (pass in 0..MALAYALAM_EXTRA_SOURCES.size) {
+            val extraPasses = if (mergeMalayalam()) MALAYALAM_EXTRA_SOURCES.size else 1
+            for (pass in 0..extraPasses) {
                 val untested = cachedAll().filter { statusTime(it.url) == 0L }
                 if (untested.isEmpty()) break
                 runCatching { checkAlive(untested, force = false) }
@@ -1359,7 +1385,7 @@ class ChannelStore(context: Context) {
             val dead = deadChannelUrls()
             if (dead.isEmpty()) return@withContext
             // Test dead links from every list, also the links the merged list does not pick now.
-            val all = if (mergeMalayalam()) savedRows() else cachedAll()
+            val all = if (mergeMalayalam() || pickedLanguageMainOn()) savedRows() else cachedAll()
             val channels = all.filter { it.url in dead }
             if (channels.isEmpty()) {
                 // These dead links are not in the playlists any more, so they need no more tests.

@@ -346,6 +346,23 @@ fun mergeChannels(
     return picks.values.sortedBy { it.index }.map { it.channel }
 }
 
+/**
+ * The place of a channel group in the default order for languages other than Malayalam:
+ * 0 = movies, 1 = entertainment, 2 = news, 3 = other groups, 4 = religious (last).
+ * A group with more than one tag, such as "Culture;Religious" or "Classic;Movies", takes the strongest match.
+ */
+fun categoryRank(group: String): Int {
+    val words = group.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() }
+    fun has(vararg keys: String) = words.any { it in keys }
+    return when {
+        has("religious") -> 4
+        has("movies", "movie") -> 0
+        has("entertainment") -> 1
+        has("news") -> 2
+        else -> 3
+    }
+}
+
 /** A row that only separates the list ("##### SPORTS #####", "------"), not a channel. */
 fun isSeparatorName(name: String): Boolean {
     val t = name.trim()

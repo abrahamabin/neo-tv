@@ -216,7 +216,7 @@ fun App() {
             if (loaded.isNotEmpty()) {
                 store.checkAliveSaved(forceCheck)
                 if (allChannels === loaded) {
-                    // The link test can change the Malayalam pick to another list's working link.
+                    // The link test can change the merged pick to another working link.
                     val latest = store.cachedAll()
                     allChannels = latest.ifEmpty { loaded }
                     channels = store.visibleChannels(allChannels)
@@ -334,7 +334,7 @@ fun App() {
     fun markChannelDead(failed: Channel) {
         store.markChannelDead(failed.url)
         applyChannelPrefs()
-        // Malayalam: a dead link loses to another list's link for the same channel.
+        // A dead link loses to another working link for the same channel.
         scope.launch {
             val latest = store.cachedAll()
             if (latest.isNotEmpty()) {
@@ -430,7 +430,7 @@ fun App() {
             store.bufferAutoSetDone = true
             store.bufferPreset = ChannelStore.bufferPresetForSpeed(kbps)
         }
-        // The Malayalam merged list picks its links for the measured speed, so merge it again when it changed.
+        // The merged list picks its links for the measured speed, so merge it again when it changed.
         val latest = store.cachedAll()
         if (latest.isNotEmpty()) {
             allChannels = latest
