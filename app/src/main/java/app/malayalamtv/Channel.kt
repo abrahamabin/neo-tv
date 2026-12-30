@@ -355,9 +355,13 @@ fun isVeryLowQuality(name: String): Boolean {
 fun isNonEnglishChannel(name: String, tvgId: String = ""): Boolean =
     NON_ENGLISH_NAME.containsMatchIn(name) || NON_ENGLISH_FEED.containsMatchIn(tvgId)
 
-/** True for an English movie channel that is not old, not very low quality and not in another language. */
+/** True for a channel marked "[Geo-blocked]": it only plays in its own country. */
+private val GEO_BLOCKED_TAG = Regex("""\[\s*geo[-\s]*(?:blocked|locked)\s*]""", RegexOption.IGNORE_CASE)
+fun isGeoBlockedChannel(name: String): Boolean = GEO_BLOCKED_TAG.containsMatchIn(name)
+
+/** True for an English movie channel that is not old, not very low quality, not geo-blocked and not in another language. */
 fun isEnglishMovie(name: String, tvgId: String = ""): Boolean =
-    !isOldMovieChannel(name) && !isVeryLowQuality(name) && !isNonEnglishChannel(name, tvgId)
+    !isOldMovieChannel(name) && !isVeryLowQuality(name) && !isGeoBlockedChannel(name) && !isNonEnglishChannel(name, tvgId)
 private val TRAILING_HD = Regex("""\s+hd$""", RegexOption.IGNORE_CASE)
 private val NON_NAME_CHARS = Regex("""[^a-z0-9]+""")
 private val QUALITY_HEIGHT = Regex("""(\d{3,4})\s*([pi])\b""", RegexOption.IGNORE_CASE)

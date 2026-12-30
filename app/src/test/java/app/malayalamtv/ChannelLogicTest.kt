@@ -161,6 +161,57 @@ class ChannelLogicTest {
     }
 
     @Test
+    fun englishMovieOrderHasNoRepeats() {
+        assertEquals(ENGLISH_MOVIE_ORDER.size, ENGLISH_MOVIE_ORDER.distinctBy { it.lowercase() }.size)
+        assertEquals(ENGLISH_MOVIE_ORDER.size, ENGLISH_MOVIE_ORDER.map { channelMatchKey(it) }.distinct().size)
+    }
+
+    @Test
+    fun popularFirstPutsEnglishMovieChannelsInOrder() {
+        val channels = listOf(
+            channel("00s Replay", "Movies"),
+            channel("AMC Europe (1080p)", "Movies"),
+            channel("HBO Asia HD (1080p)", "Movies"),
+            channel("TCM (720p)", "Movies"),
+            channel("Zed Movie", "Movies"),
+        )
+        val sorted = channels.sortedWith(popularFirstComparator(listOf("English Movies")))
+        assertEquals(
+            listOf("HBO Asia HD (1080p)", "TCM (720p)", "AMC Europe (1080p)", "00s Replay", "Zed Movie"),
+            sorted.map { it.name },
+        )
+    }
+
+    @Test
+    fun popularFirstPutsTheMainLanguageBeforeAddedLanguages() {
+        val channels = listOf(
+            channel("Sony Movies (United States) (720p)", "Movies"),
+            channel("Asianet Movies", "Movies"),
+            channel("Asianet News", "News"),
+        )
+        val sorted = channels.sortedWith(popularFirstComparator(listOf("Malayalam", "English Movies")))
+        assertEquals(
+            listOf("Asianet News", "Asianet Movies", "Sony Movies (United States) (720p)"),
+            sorted.map { it.name },
+        )
+    }
+
+    @Test
+    fun englishMoviesPicksPopularFirstByDefault() {
+        assertEquals(CHANNEL_SORT_POPULAR_FIRST, channelSortAfterPick(0, listOf("English Movies")))
+        assertEquals(CHANNEL_SORT_POPULAR_FIRST, channelSortAfterPick(1, listOf("Malayalam", "English")))
+        assertEquals(0, channelSortAfterPick(CHANNEL_SORT_POPULAR_FIRST, listOf("Malayalam")))
+        assertEquals(1, channelSortAfterPick(1, listOf("Malayalam", "Tamil")))
+    }
+
+    @Test
+    fun popularFirstKeepsPlaylistOrderForLanguagesWithoutAnOrder() {
+        val channels = listOf(channel("Zed", "Movies"), channel("Alpha", "Movies"))
+        val sorted = channels.sortedWith(popularFirstComparator(listOf("Tamil")))
+        assertEquals(listOf("Zed", "Alpha"), sorted.map { it.name })
+    }
+
+    @Test
     fun englishLanguageChannelsAreHidden() {
         fun ch(name: String, group: String) = Channel(name, "https://example.com/$name", group, null, null)
         assertTrue(isEnglishLanguageChannel(ch("HBO (1080p)", "English Movies")))
@@ -314,6 +365,10 @@ class ChannelLogicTest {
             https://a/10
             #EXTINF:-1 tvg-id="WarnerTV.ro@Romania" group-title="Movies",Warner TV (Romania) (576i)
             https://a/11
+            #EXTINF:-1 group-title="Movies",TCM (720p) [Geo-blocked]
+            https://a/12
+            #EXTINF:-1 group-title="Movies",Cinemax Asia (720p) [Geo-blocked]
+            https://a/13
             #EXTINF:-1 group-title="News",Random News (1080p)
             https://a/4
             #EXTINF:-1 group-title="Entertainment",Some Show
@@ -345,6 +400,10 @@ class ChannelLogicTest {
         assertTrue(isNonEnglishChannel("Warner TV (Romania) (576i)", "WarnerTV.ro@Romania"))
         assertFalse(isNonEnglishChannel("AMC Thrillers (1080p)"))
         assertFalse(isNonEnglishChannel("MBC 2 (1080p)", "MBC2.ae@SD"))
+        assertTrue(isGeoBlockedChannel("TCM (720p) [Geo-blocked]"))
+        assertTrue(isGeoBlockedChannel("My Cinema [Geo-blocked]"))
+        assertFalse(isGeoBlockedChannel("Cinemax Asia HD (1080p)"))
+        assertFalse(isGeoBlockedChannel("AMC Europe (1080p)"))
         assertEquals("English Movies", normalizeLanguage("English"))
         assertEquals("Malayalam", normalizeLanguage("Malayalam"))
     }

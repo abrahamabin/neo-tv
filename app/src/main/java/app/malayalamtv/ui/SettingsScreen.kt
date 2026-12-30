@@ -965,7 +965,7 @@ private fun GeneralSection(store: ChannelStore) {
 
 private val UPDATE_DAY_OPTIONS = listOf(0, 1, 7, 30)
 private val UPDATE_DAY_LABELS = listOf("When the app starts", "Every day", "Every week", "Every month")
-private val CHANNEL_SORT_LABELS = listOf("Playlist order", "Name A–Z", "Name Z–A", "Group A–Z")
+private val CHANNEL_SORT_LABELS = listOf("Playlist order", "Name A–Z", "Name Z–A", "Group A–Z", "Popular first")
 private val FAVORITES_SORT_LABELS = listOf("My order", "Name A–Z")
 
 private fun formatUpdated(at: Long): String =
@@ -1107,11 +1107,11 @@ private fun PlaylistsSection(
             onChannelPrefsChanged()
         },
     )
-    var sort by remember { mutableStateOf(store.channelSort.coerceIn(0, 3)) }
+    var sort by remember { mutableStateOf(store.channelSort.coerceIn(0, CHANNEL_SORT_LABELS.lastIndex)) }
     ValueRow(
         title = "Sort channels",
         value = CHANNEL_SORT_LABELS[sort],
-        caption = "Playlist order uses your own order from Channels → Rearrange channels when you set one.",
+        caption = "Playlist order uses your own order from Channels → Rearrange channels when you set one. Popular first puts well-known Malayalam and English movie channels first. English Movies picks Popular first by itself.",
     ) {
         sort = (sort + 1) % CHANNEL_SORT_LABELS.size
         store.channelSort = sort
@@ -1221,6 +1221,7 @@ private fun PlaylistsSection(
                 store.pickLanguages(names)
                 chosenLanguages = store.chosenLanguages
                 chosenLanguage = store.chosenLanguage
+                sort = store.channelSort.coerceIn(0, CHANNEL_SORT_LABELS.lastIndex)
                 malayalamUrl = store.playlistUrl
                 mainOn = store.mainPlaylistEnabled
                 languageDialog = false

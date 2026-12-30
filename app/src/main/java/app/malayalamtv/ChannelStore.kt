@@ -246,6 +246,109 @@ val MALAYALAM_ORDER = listOf(
     "Potta-Divine TV USA",
 )
 
+/**
+ * The hand-picked popular order for the English Movies list. These channels come first in this order
+ * when the sort is "Popular first". The rest stay after them in playlist order.
+ */
+val ENGLISH_MOVIE_ORDER = listOf(
+    "HBO Asia",
+    "Cinemax Asia",
+    "Starz",
+    "Sony Movies",
+    "Movies Now",
+    "TCM",
+    "Paramount Network",
+    "AMC Europe",
+    "SkyShowtime 1",
+    "SkyShowtime 2",
+    "Universal Cinema",
+    "Universal Premiere",
+    "Lifetime Movies",
+    "Hallmark Movies & More",
+    "Hallmark Mystery",
+    "AXN Asia",
+    "SYFY",
+    "USA Network",
+    "IFC",
+    "DUST",
+    "Charge!",
+    "BET Cinema",
+    "BET Comedy Movies",
+    "AMC Thrillers",
+    "Cinemax Hits",
+    "Starz West",
+    "TCM West",
+    "Movies!",
+    "GREAT! movies",
+    "GREAT! romance",
+    "MovieSphere",
+    "Movies Action",
+    "Movies Thriller",
+    "Paramount Movie Channel",
+    "Paramount+ Picks",
+    "Pluto TV Action Movies",
+    "Pluto TV Comedy Movies",
+    "Pluto TV Drama Movies",
+    "Pluto TV Thrillers",
+    "Pluto TV Westerns",
+    "Pluto TV Horror",
+    "Pluto TV Romance",
+    "Pluto TV Crime Movies",
+    "FreeTV Movies 10 Stars",
+    "FreeTV Movies Family",
+    "FreeTV Movies Feel Good",
+    "Runtime",
+    "Gravitas Movies",
+    "Viafree Movies",
+    "wedotv Movies UK",
+    "Pure Flix TV",
+)
+
+/** The channel sort value for "Popular first". */
+const val CHANNEL_SORT_POPULAR_FIRST = 4
+
+/**
+ * The sort to use after a language pick. English Movies starts with "Popular first", so the viewer
+ * does not need to change the sort by hand. Leaving English Movies turns that automatic sort off again.
+ */
+fun channelSortAfterPick(currentSort: Int, languages: List<String>): Int = when {
+    languages.any { normalizeLanguage(it) == "English Movies" } -> CHANNEL_SORT_POPULAR_FIRST
+    currentSort == CHANNEL_SORT_POPULAR_FIRST -> 0
+    else -> currentSort
+}
+
+/** The hand-picked popular order for a language. Malayalam and English Movies have one. */
+fun popularOrderFor(language: String): List<String> = when (normalizeLanguage(language)) {
+    "Malayalam" -> MALAYALAM_ORDER
+    "English Movies" -> ENGLISH_MOVIE_ORDER
+    else -> emptyList()
+}
+
+/** The "Popular first" sort key: the picked language that holds the channel, and its place in that order. */
+private fun popularFirstRank(ranks: List<Map<String, Int>>, channel: Channel): Pair<Int, Int> {
+    val key = channelMatchKey(channel.originalName ?: channel.name)
+    ranks.forEachIndexed { index, order ->
+        val place = order[key]
+        if (place != null) return index to place
+    }
+    return ranks.size to 0
+}
+
+/**
+ * Comparator for the "Popular first" sort: the first picked language comes first in [popularOrderFor]
+ * order, then each added language in its own order. Other channels keep playlist order after them.
+ */
+fun popularFirstComparator(languages: List<String>): Comparator<Channel> {
+    val ranks = languages.map { language ->
+        popularOrderFor(language).withIndex().associate { (index, name) -> channelMatchKey(name) to index }
+    }
+    return Comparator { a, b ->
+        val x = popularFirstRank(ranks, a)
+        val y = popularFirstRank(ranks, b)
+        if (x.first != y.first) x.first.compareTo(y.first) else x.second.compareTo(y.second)
+    }
+}
+
 /** One playlist the app loads. [forceGroup] puts every channel into that category. [local] is a file on the device. [enabled] false hides its channels and stops its updates. [extra] marks the extra lists that merge with the main list. */
 data class Playlist(
     val id: String,
@@ -335,6 +438,7 @@ class ChannelStore(context: Context) {
         // The viewer picked languages, so the main playlist must be on to show their channels.
         mainPlaylistEnabled = true
         if (changed) {
+            channelSort = channelSortAfterPick(channelSort, list)
             cacheFile("malayalam").delete()
             prefs.edit().remove(KEY_LAST_CHANNEL).remove(KEY_LAST_REFRESH).apply()
             lastGroup = GROUP_ALL
@@ -664,7 +768,7 @@ class ChannelStore(context: Context) {
             prefs.edit().putBoolean(KEY_TIDY_NAMES, value).apply()
         }
 
-    /** 0 = playlist order, 1 = name A–Z, 2 = name Z–A, 3 = group then name. */
+    /** 0 = playlist order, 1 = name A–Z, 2 = name Z–A, 3 = group then name, 4 = popular first. */
     var channelSort: Int
         get() = prefs.getInt(KEY_CHANNEL_SORT, 0)
         set(value) {
@@ -1105,6 +1209,7 @@ class ChannelStore(context: Context) {
             sort == 1 -> shown.sortedBy { it.second.name.lowercase() }
             sort == 2 -> shown.sortedByDescending { it.second.name.lowercase() }
             sort == 3 -> shown.sortedWith(compareBy({ it.second.group.lowercase() }, { it.second.name.lowercase() }))
+            sort == CHANNEL_SORT_POPULAR_FIRST -> shown.sortedWith(compareBy(popularFirstComparator(chosenLanguages)) { it.second })
             order.isNotEmpty() -> {
                 val pos = order.withIndex().associate { it.value to it.index }
                 shown.sortedBy { pos[it.first] ?: Int.MAX_VALUE }
@@ -1502,6 +1607,15 @@ class ChannelStore(context: Context) {
             // A good network gets the 1080p links. A slow network gets a lower version of the same channel.
             // An extra link never changes the main channel's name, group or logo, so it stays in its group.
             mergeLanguageChannels(keptMain, keptExtras, isDead = { it in dead }, qualityTier = tier)
+        } else if (normalizeLanguage(language) == "English Movies") {
+            // Geo-blocked channels only play in their own country, so they stay out of English Movies.
+            // The filter also drops them from an old saved list before the next refresh.
+            mergeLanguageChannels(
+                mainRows.filter { !isGeoBlockedChannel(it.name) },
+                extras.filter { !isGeoBlockedChannel(it.name) },
+                isDead = { it in dead },
+                qualityTier = tier,
+            )
         } else {
             mergeLanguageChannels(mainRows, extras, isDead = { it in dead }, qualityTier = tier)
         }
