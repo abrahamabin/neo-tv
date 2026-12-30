@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,7 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -42,14 +45,15 @@ import app.malayalamtv.LanguageOption
 import app.malayalamtv.LocalAppearance
 import kotlinx.coroutines.delay
 
-/** First open after installation: the viewer picks the language for the main playlist. */
+/** First open after installation: the viewer picks one or more languages for the channel list. */
 @Composable
 fun LanguageScreen(
-    currentName: String,
-    onPick: (LanguageOption) -> Unit,
+    currentNames: List<String>,
+    onDone: (List<LanguageOption>) -> Unit,
 ) {
     val accent = LocalAppearance.current.accent
     val first = remember { FocusRequester() }
+    var picked by remember { mutableStateOf(currentNames.filter { name -> LANGUAGES.any { it.name == name } }) }
     LaunchedEffect(Unit) {
         delay(250)
         runCatching { first.requestFocus() }
@@ -68,14 +72,14 @@ fun LanguageScreen(
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Choose your language",
+                text = "Choose your languages",
                 color = Color.White,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
             Text(
-                text = "The app loads the channel playlist for the language you pick. You can change it later in Settings → Playlists.",
+                text = "Select one or more. The first language you select is the main list. The next ones are added after it. You can change this later in Settings → Playlists.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center,
@@ -90,13 +94,29 @@ fun LanguageScreen(
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
                 itemsIndexed(LANGUAGES, key = { _, item -> item.name }) { index, option ->
+                    val order = picked.indexOf(option.name)
                     LanguageRow(
                         name = option.name,
-                        selected = option.name == currentName,
-                        onClick = { onPick(option) },
+                        order = if (order >= 0) order + 1 else 0,
+                        onClick = {
+                            picked = if (order >= 0) picked - option.name else picked + option.name
+                        },
                         modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
                     )
                 }
+            }
+            Button(
+                onClick = {
+                    val options = picked.mapNotNull { name -> LANGUAGES.firstOrNull { it.name == name } }
+                    if (options.isNotEmpty()) onDone(options)
+                },
+                enabled = picked.isNotEmpty(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .padding(bottom = 8.dp),
+            ) {
+                Text(if (picked.size > 1) "Continue with ${picked.size} languages" else "Continue", fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -105,10 +125,11 @@ fun LanguageScreen(
 @Composable
 private fun LanguageRow(
     name: String,
-    selected: Boolean,
+    order: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val selected = order > 0
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val accent = LocalAppearance.current.accent
@@ -148,6 +169,12 @@ private fun LanguageRow(
                     contentDescription = "Selected",
                     tint = accent,
                     modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = if (order > 1) " $order" else " Main",
+                    color = accent,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
                 )
             }
         }

@@ -3,11 +3,14 @@ package app.malayalamtv
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -16,12 +19,13 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-/** A language the viewer can pick, with the playlist link for it. */
-data class LanguageOption(val name: String, val url: String)
+/** A language the viewer can pick, with the playlist link for it. [movieOnly] keeps movie channels only. */
+data class LanguageOption(val name: String, val url: String, val movieOnly: Boolean = false)
 
 /** The languages offered on the first open and in Settings → Playlists. */
 val LANGUAGES = listOf(
     LanguageOption("Malayalam", "https://iptv-org.github.io/iptv/languages/mal.m3u"),
+    LanguageOption("English Movies", "https://iptv-org.github.io/iptv/languages/eng.m3u", movieOnly = true),
     LanguageOption("Tamil", "https://iptv-org.github.io/iptv/languages/tam.m3u"),
     LanguageOption("Telugu", "https://iptv-org.github.io/iptv/languages/tel.m3u"),
     LanguageOption("Hindi", "https://iptv-org.github.io/iptv/languages/hin.m3u"),
@@ -42,13 +46,33 @@ val LANGUAGES = listOf(
  * One extra public list for a language. It loads with the main playlist and merges into one list.
  * [language] keeps only the rows with that tvg-language, for a list with many languages.
  * [knownOnly] keeps only rows whose channel is also in the main list, for a list that only adds links.
+ * [movieOnly] keeps only movie channels, for the English list.
  */
 data class ExtraSource(
     val name: String,
     val url: String,
     val language: String? = null,
     val knownOnly: Boolean = false,
+    val movieOnly: Boolean = false,
 )
+
+/**
+ * Extra known links for channels whose public links often fail. The app merges them with the playlist
+ * links, so a working link is used when the playlist link is down. Key = [channelMatchKey] of the name.
+ * Value = pairs of (name with quality, link).
+ */
+val BUILTIN_CHANNEL_LINKS: Map<String, List<Pair<String, String>>> = mapOf(
+    "asianet cinema" to listOf(
+        "Asianet Cinema (720p)" to "https://d2de7cj2i2iwkc.cloudfront.net/asianet/master.m3u8",
+    ),
+)
+
+/** The extra links the app knows for a channel with [name], in any spelling. */
+fun builtinLinksFor(name: String): List<Channel> {
+    val key = channelMatchKey(name)
+    if (key.isEmpty()) return emptyList()
+    return BUILTIN_CHANNEL_LINKS[key].orEmpty().map { (label, url) -> Channel(label, url, "", null, null) }
+}
 
 /**
  * Extra public Malayalam lists. They load with the Malayalam main playlist and merge into one list:
@@ -80,17 +104,79 @@ val LANGUAGE_EXTRA_SOURCES: Map<String, List<ExtraSource>> = mapOf(
         ExtraSource("nexonic-iptv", "https://raw.githubusercontent.com/nexonic-technologies/nexonic-iptv/main/playlists/languages/te.m3u", knownOnly = true),
         ExtraSource("India Free TV Hub", INDIA_FREE_TV_URL, language = "Telugu"),
     ),
+    // English Movies shows movie channels only, so its extra lists only add links to known movie channels.
+    "English Movies" to listOf(
+        ExtraSource("nexonic-iptv", "https://raw.githubusercontent.com/nexonic-technologies/nexonic-iptv/main/playlists/languages/en.m3u", knownOnly = true),
+        ExtraSource("iptv-org Movies", "https://iptv-org.github.io/iptv/categories/movies.m3u", knownOnly = true),
+    ),
 )
+
+/** Old language names from earlier versions map to the current name. */
+fun normalizeLanguage(name: String): String {
+    val n = name.trim()
+    return if (n == "English") "English Movies" else n
+}
 
 /** The extra lists for one language: the Malayalam lists, or the lists in [LANGUAGE_EXTRA_SOURCES]. */
 fun extraSourcesFor(language: String): List<ExtraSource> =
-    if (language == "Malayalam") MALAYALAM_EXTRA_SOURCES else LANGUAGE_EXTRA_SOURCES[language].orEmpty()
+    BUILTIN_EXTRA_SOURCES[normalizeLanguage(language)].orEmpty()
+
+/** The extra lists built into the app. A newer list from [EXTRA_SOURCES_URL] replaces them. */
+val BUILTIN_EXTRA_SOURCES: Map<String, List<ExtraSource>> =
+    mapOf("Malayalam" to MALAYALAM_EXTRA_SOURCES) + LANGUAGE_EXTRA_SOURCES
+
+/** The remote list of extra sources. New free playlist links go here, so they need no app update. */
+const val EXTRA_SOURCES_URL = "https://raw.githubusercontent.com/abrahamabin/neo-tv/main/extra-sources.json"
+
+/**
+ * Reads the remote extra-source list, for example
+ * {"languages":{"Hindi":[{"name":"List","url":"https://...","knownOnly":true}]}}.
+ * Null when the text is not a valid list with at least one source.
+ */
+fun parseExtraSources(json: String): Map<String, List<ExtraSource>>? {
+    val root = runCatching { JSONObject(json) }.getOrNull() ?: return null
+    val languages = root.optJSONObject("languages") ?: return null
+    val out = LinkedHashMap<String, List<ExtraSource>>()
+    for (language in languages.keys()) {
+        val array = languages.optJSONArray(language) ?: continue
+        val sources = ArrayList<ExtraSource>()
+        for (i in 0 until array.length()) {
+            if (sources.size >= 20) break
+            val o = array.optJSONObject(i) ?: continue
+            val name = o.optString("name").trim()
+            val url = o.optString("url").trim()
+            if (name.isEmpty() || !url.startsWith("https://")) continue
+            sources.add(
+                ExtraSource(
+                    name = name,
+                    url = url,
+                    language = o.optString("language").trim().takeIf { it.isNotEmpty() },
+                    knownOnly = o.optBoolean("knownOnly", false),
+                    movieOnly = o.optBoolean("movieOnly", false),
+                ),
+            )
+        }
+        if (sources.isNotEmpty()) out[language] = sources
+    }
+    return out.takeIf { it.isNotEmpty() }
+}
 
 /** English-language groups in the extra Malayalam lists (HBO, NDTV 24x7 and so on) stay out of the merged list. */
 private val ENGLISH_GROUP = Regex("""\benglish\b""", RegexOption.IGNORE_CASE)
 
 /** True for a channel in an English-language group, such as "English Movies" or "English News". */
 fun isEnglishLanguageChannel(channel: Channel): Boolean = ENGLISH_GROUP.containsMatchIn(channel.group)
+
+/** Malayalam groups in the extra Malayalam lists, such as "Malayalam News", "Malayalam Movies" or "Kerala Local". */
+private val MALAYALAM_GROUP = Regex("""\b(?:malayalam|kerala)\b""", RegexOption.IGNORE_CASE)
+
+/**
+ * True for an extra-list row that belongs in the Malayalam list: its group is Malayalam or Kerala,
+ * or it is the same channel as one in the main list. Other-language rows such as "Kids (India)"
+ * and "Sports (India)" stay out.
+ */
+fun isMalayalamExtraChannel(channel: Channel, mainKeys: Set<String>): Boolean =
+    MALAYALAM_GROUP.containsMatchIn(channel.group) || channelMatchKey(channel.name) in mainKeys
 
 /** Channels kept out of the Malayalam list, also when a playlist has them. */
 val MALAYALAM_HIDDEN = listOf("Janam TV", "meWATCH LIVE 1")
@@ -171,6 +257,7 @@ data class Playlist(
     val extra: Boolean = false,
     val language: String? = null,
     val knownOnly: Boolean = false,
+    val movieOnly: Boolean = false,
 )
 
 /** Loads playlists from the internet, keeps copies on the device, and stores favorites and settings. */
@@ -205,20 +292,47 @@ class ChannelStore(context: Context) {
             prefs.edit().putBoolean(KEY_LANGUAGE_CHOSEN, value).apply()
         }
 
-    /** The language the viewer picked for the main playlist. */
+    /** The main (first) language the viewer picked. */
     var chosenLanguage: String
-        get() = prefs.getString(KEY_CHOSEN_LANGUAGE, null)?.takeIf { it.isNotBlank() } ?: LANGUAGES[0].name
+        get() {
+            val raw = prefs.getString(KEY_CHOSEN_LANGUAGE, null)?.takeIf { it.isNotBlank() } ?: LANGUAGES[0].name
+            return normalizeLanguage(raw)
+        }
         set(value) {
-            prefs.edit().putString(KEY_CHOSEN_LANGUAGE, value).apply()
+            prefs.edit().putString(KEY_CHOSEN_LANGUAGE, normalizeLanguage(value)).apply()
         }
 
-    /** Sets the main playlist to the picked language and clears the old channel copy. */
-    fun chooseLanguage(option: LanguageOption) {
-        val changed = !languageChosen || playlistUrl != option.url
-        chosenLanguage = option.name
-        playlistUrl = option.url
+    /** The picked languages in order. The first one is the main list; the others are added after it. */
+    var chosenLanguages: List<String>
+        get() {
+            val raw = prefs.getString(KEY_CHOSEN_LANGUAGES, null)
+            val list = raw?.split('\u001f')?.map { normalizeLanguage(it) }
+                ?.filter { name -> LANGUAGES.any { it.name == name } }
+                ?.distinct()
+                .orEmpty()
+            return list.ifEmpty { listOf(chosenLanguage) }
+        }
+        set(value) {
+            val list = value.map { normalizeLanguage(it) }
+                .filter { name -> LANGUAGES.any { it.name == name } }
+                .distinct()
+            if (list.isEmpty()) return
+            prefs.edit().putString(KEY_CHOSEN_LANGUAGES, list.joinToString("\u001f")).apply()
+        }
+
+    /** Sets the picked languages in order and clears the old channel copy when the choice changed. */
+    fun pickLanguages(names: List<String>) {
+        val list = names.map { normalizeLanguage(it) }
+            .filter { name -> LANGUAGES.any { it.name == name } }
+            .distinct()
+        if (list.isEmpty()) return
+        val changed = !languageChosen || chosenLanguages != list
+        val first = LANGUAGES.first { it.name == list.first() }
+        chosenLanguages = list
+        chosenLanguage = first.name
+        playlistUrl = first.url
         languageChosen = true
-        // The viewer picked a language, so the main playlist must be on to show its channels.
+        // The viewer picked languages, so the main playlist must be on to show their channels.
         mainPlaylistEnabled = true
         if (changed) {
             cacheFile("malayalam").delete()
@@ -227,7 +341,10 @@ class ChannelStore(context: Context) {
         }
     }
 
-    /** The playlist link of the picked language. */
+    /** Sets one language as the only picked language. */
+    fun chooseLanguage(option: LanguageOption) = pickLanguages(listOf(option.name))
+
+    /** The playlist link of the main picked language. */
     fun urlForChosenLanguage(): String =
         LANGUAGES.firstOrNull { it.name == chosenLanguage }?.url ?: DEFAULT_URL
 
@@ -998,6 +1115,8 @@ class ChannelStore(context: Context) {
                 shown.sortedBy { entry ->
                     val name = entry.second.originalName ?: entry.second.name
                     rank[baseChannelName(name)] ?: Int.MAX_VALUE
+                // Channels from added languages come after the Malayalam channels, in their own order.
+                // The sort is stable, so they keep playlist order relative to each other.
                 }
             }
             else -> {
@@ -1277,13 +1396,7 @@ class ChannelStore(context: Context) {
     /** The channels saved for one playlist. The main playlist includes its extra lists, merged. */
     fun channelsOfPlaylist(playlist: Playlist): List<Channel> {
         if (playlist.id != "malayalam") return readCache(cacheFile(playlist.id))
-        if (chosenLanguage == "Malayalam") {
-            val rows = listOf(playlist).plus(extraPlaylists()).flatMap { readCache(cacheFile(it.id)) }
-            return mergeMalayalamChannels(rows)
-        }
-        val mainRows = readCache(cacheFile(playlist.id))
-        val extraRows = extraRowsForMerge({ readCache(cacheFile(it.id)) }, mainRows)
-        return mergedLanguageChannels(mainRows, extraRows)
+        return mergedRowsForLanguage(chosenLanguage, readCache(cacheFile(playlist.id))) { p -> readCache(cacheFile(p.id)) }
     }
 
     /** How many channels the playlist had at its last update. */
@@ -1315,60 +1428,143 @@ class ChannelStore(context: Context) {
         prefs.edit().putString(KEY_CUSTOM, array.toString()).apply()
     }
 
-    /** The extra lists for the picked language. They are on when the main playlist is on. */
-    private fun extraPlaylists(): List<Playlist> = extraSourcesFor(chosenLanguage).mapIndexed { index, source ->
-        Playlist(
-            id = extraId(chosenLanguage, index),
-            name = source.name,
-            url = source.url,
-            enabled = mainPlaylistEnabled,
-            extra = true,
-            language = source.language,
-            knownOnly = source.knownOnly,
-        )
+    /** The extra lists for one language, from the saved remote list or the built-in list. */
+    private fun extraSources(language: String): List<ExtraSource> {
+        val name = normalizeLanguage(language)
+        val remote = parseExtraSources(prefs.getString(KEY_EXTRA_SOURCES, null).orEmpty())
+        return remote?.get(name) ?: BUILTIN_EXTRA_SOURCES[name].orEmpty()
     }
 
-    /** True when the merged Malayalam list is in use: Malayalam picked and the main playlist on. */
-    private fun mergeMalayalam(): Boolean = chosenLanguage == "Malayalam" && mainPlaylistEnabled
+    /** Downloads the remote extra-source list. A failed load keeps the saved list. */
+    private fun updateExtraSources() {
+        runCatching {
+            // Short timeouts: a slow GitHub must not hold up the channel refresh.
+            val smallClient = client.newBuilder()
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)
+                .callTimeout(12, TimeUnit.SECONDS)
+                .build()
+            val request = Request.Builder().url(EXTRA_SOURCES_URL).header("User-Agent", USER_AGENT).build()
+            smallClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return
+                val body = response.body?.string().orEmpty()
+                if (parseExtraSources(body) != null) prefs.edit().putString(KEY_EXTRA_SOURCES, body).apply()
+            }
+        }
+    }
 
-    /** True when a language other than Malayalam is picked and the main playlist is on. */
-    private fun pickedLanguageMainOn(): Boolean = chosenLanguage != "Malayalam" && mainPlaylistEnabled
+    /** True when the language shows movie channels only, such as English Movies. */
+    private fun isMovieLanguage(language: String): Boolean =
+        LANGUAGES.firstOrNull { it.name == normalizeLanguage(language) }?.movieOnly == true
 
-    /** The rows from the extra lists of the picked language, ready to merge with [mainRows]. */
-    private fun extraRowsForMerge(rowsOf: (Playlist) -> List<Channel>, mainRows: List<Channel>): List<Channel> =
-        extraPlaylists().flatMap { playlist ->
+    /** The extra lists for one language. They are on when the main playlist is on. */
+    private fun extraPlaylists(language: String = chosenLanguage): List<Playlist> =
+        extraSources(language).mapIndexed { index, source ->
+            Playlist(
+                id = extraId(language, index),
+                name = source.name,
+                url = source.url,
+                enabled = mainPlaylistEnabled,
+                extra = true,
+                language = source.language,
+                knownOnly = source.knownOnly,
+                movieOnly = source.movieOnly || isMovieLanguage(language),
+            )
+        }
+
+    /** The cache id of a language's main list. The main picked language keeps the id "malayalam". */
+    private fun mainIdFor(language: String): String =
+        if (language == chosenLanguage) "malayalam" else languageMainId(language)
+
+    /**
+     * One row per channel for one language, for the measured network speed. The main list and its extra
+     * lists are merged. Malayalam also drops English-language channels and its set-aside channels.
+     */
+    private fun mergedRowsForLanguage(
+        language: String,
+        mainRows: List<Channel>,
+        rowsOf: (Playlist) -> List<Channel>,
+    ): List<Channel> {
+        val dead = deadChannelUrls()
+        val extras = extraPlaylists(language).flatMap { playlist ->
             val rows = rowsOf(playlist)
             if (playlist.knownOnly) keepKnownChannels(rows, mainRows) else rows
         }
-
-    /**
-     * One row per channel in the picked language playlist for the measured network speed, as in Malayalam.
-     * The main list and its extra lists are merged. For example, "DD Tamil (576p)" and "DD Tamil HD (1080p)"
-     * become one row, and a dead main link loses to a working extra link. Custom playlists keep their rows.
-     */
-    private fun mergedLanguageChannels(mainRows: List<Channel>, extraRows: List<Channel>): List<Channel> {
-        val dead = deadChannelUrls()
-        return mergeLanguageChannels(mainRows, extraRows, isDead = { it in dead }, qualityTier = networkQualityTier)
+        val tier = networkQualityTier
+        return if (language == "Malayalam") {
+            fun keep(channel: Channel) = !isEnglishLanguageChannel(channel) && !isHiddenInMalayalam(channel.name)
+            val keptMain = mainRows.filter(::keep)
+            val mainKeys = keptMain.map { channelMatchKey(it.name) }.toSet()
+            // Known working links for a few channels join the extra links, so they never change the main row.
+            // Extra rows from groups of other languages (Kids (India), Sports (India)) stay out.
+            val keptExtras = extras.filter { keep(it) && isMalayalamExtraChannel(it, mainKeys) } +
+                keptMain.flatMap { builtinLinksFor(it.name) }
+            // A good network gets the 1080p links. A slow network gets a lower version of the same channel.
+            // An extra link never changes the main channel's name, group or logo, so it stays in its group.
+            mergeLanguageChannels(keptMain, keptExtras, isDead = { it in dead }, qualityTier = tier)
+        } else {
+            mergeLanguageChannels(mainRows, extras, isDead = { it in dead }, qualityTier = tier)
+        }
     }
 
     /**
-     * One row per Malayalam channel from all its lists. English-language channels and the set-aside
-     * channels [MALAYALAM_HIDDEN] are left out. A link that failed the link test loses to a working one.
+     * All picked languages in order: the main language first, then each added language. A channel that is
+     * in two lists shows once and keeps the name and group of the earlier list.
      */
-    private fun mergeMalayalamChannels(channels: List<Channel>): List<Channel> {
+    private fun mergePickedLanguages(
+        mainRowsOf: (String) -> List<Channel>,
+        rowsOf: (Playlist) -> List<Channel>,
+    ): List<Channel> {
+        if (!mainPlaylistEnabled) return emptyList()
         val dead = deadChannelUrls()
-        val rows = channels.filterNot { isEnglishLanguageChannel(it) || isHiddenInMalayalam(it.name) }
-        // A good network gets the 1080p links. A slow network gets a lower version of the same channel.
-        return mergeChannels(rows, isDead = { it in dead }, qualityTier = networkQualityTier)
+        val tier = networkQualityTier
+        val perLanguage = chosenLanguages.map { language ->
+            mergedRowsForLanguage(language, mainRowsOf(language), rowsOf)
+        }
+        var merged = perLanguage.firstOrNull().orEmpty()
+        perLanguage.drop(1).forEach { rows ->
+            merged = mergeLanguageChannels(merged, rows, isDead = { it in dead }, qualityTier = tier)
+        }
+        return merged
+    }
+
+    /** The custom playlists that are on, as flat rows. */
+    private fun customRows(): List<Channel> =
+        customPlaylists().filter { it.enabled }.flatMap { readCache(cacheFile(it.id)) }
+
+    /** The picked languages merged, then the custom playlists. */
+    private fun mergeWithCustom(merged: List<Channel>, custom: List<Channel>): List<Channel> {
+        if (custom.isEmpty()) return merged
+        // Malayalam merges every row, custom playlists included, as one list.
+        if (chosenLanguage == "Malayalam") {
+            val dead = deadChannelUrls()
+            return mergeLanguageChannels(merged, custom, isDead = { it in dead }, qualityTier = networkQualityTier)
+        }
+        return merged + custom
     }
 
     /** Every saved channel row from the playlists that are on, before merging. */
     private fun savedRows(): List<Channel> = enabledPlaylists().flatMap { readCache(cacheFile(it.id)) }
 
-    /** The main playlist for the picked language, then its extra lists, then every custom playlist. */
+    /** The main playlist for the picked languages, then their extra lists, then every custom playlist. */
     fun allPlaylists(): List<Playlist> = buildList {
-        add(Playlist("malayalam", chosenLanguage, playlistUrl, enabled = mainPlaylistEnabled))
-        addAll(extraPlaylists())
+        chosenLanguages.forEachIndexed { index, language ->
+            val option = LANGUAGES.firstOrNull { it.name == language }
+            if (index == 0) {
+                add(Playlist("malayalam", language, playlistUrl, enabled = mainPlaylistEnabled, movieOnly = option?.movieOnly == true))
+            } else {
+                add(
+                    Playlist(
+                        id = languageMainId(language),
+                        name = language,
+                        url = option?.url ?: DEFAULT_URL,
+                        enabled = mainPlaylistEnabled,
+                        movieOnly = option?.movieOnly == true,
+                    ),
+                )
+            }
+            addAll(extraPlaylists(language))
+        }
         addAll(customPlaylists())
     }
 
@@ -1377,18 +1573,13 @@ class ChannelStore(context: Context) {
 
     /** Channels saved from the last successful load. Empty when the app has no copy yet. */
     suspend fun cachedAll(): List<Channel> = withContext(Dispatchers.IO) {
-        when {
-            mergeMalayalam() -> mergeMalayalamChannels(savedRows())
-            pickedLanguageMainOn() -> {
-                val mainRows = readCache(cacheFile("malayalam"))
-                val enabled = enabledPlaylists()
-                val extraRows = extraRowsForMerge({ readCache(cacheFile(it.id)) }, mainRows)
-                val otherRows = enabled.filter { it.id != "malayalam" && !it.extra }
-                    .flatMap { readCache(cacheFile(it.id)) }
-                mergedLanguageChannels(mainRows, extraRows) + otherRows
-            }
-            else -> savedRows()
-        }
+        val custom = customRows()
+        if (!mainPlaylistEnabled) return@withContext custom
+        val merged = mergePickedLanguages(
+            mainRowsOf = { language -> readCache(cacheFile(mainIdFor(language))) },
+            rowsOf = { playlist -> readCache(cacheFile(playlist.id)) },
+        )
+        mergeWithCustom(merged, custom)
     }
 
     /**
@@ -1397,9 +1588,9 @@ class ChannelStore(context: Context) {
      * shows at once. Playlists that are off keep their saved copies and are skipped.
      */
     suspend fun refreshAll(): Pair<List<Channel>, List<String>> = withContext(Dispatchers.IO) {
+        updateExtraSources()
         val problems = ArrayList<String>()
-        val mainRows = ArrayList<Channel>()
-        val extraRows = HashMap<String, List<Channel>>()
+        val rowsByPlaylist = HashMap<String, List<Channel>>()
         val otherRows = ArrayList<Channel>()
         val meta = metaJson()
         val now = System.currentTimeMillis()
@@ -1414,34 +1605,18 @@ class ChannelStore(context: Context) {
                 saved
             }
             if (result.isSuccess) meta.put(playlist.id, JSONObject().put("count", rows.size).put("at", now))
-            when {
-                playlist.id == "malayalam" -> mainRows.addAll(rows)
-                playlist.extra -> extraRows[playlist.id] = rows
-                else -> otherRows.addAll(rows)
-            }
+            val isMain = playlist.id == "malayalam" || chosenLanguages.any { languageMainId(it) == playlist.id }
+            if (playlist.extra || isMain) rowsByPlaylist[playlist.id] = rows else otherRows.addAll(rows)
         }
-        val extraMerged = extraRowsForMerge({ extraRows[it.id].orEmpty() }, mainRows)
-        val mergedMain: List<Channel>?
-        val merged: List<Channel>
-        when {
-            // Malayalam merges every row, custom playlists included, as one list.
-            mergeMalayalam() -> {
-                mergedMain = mergeMalayalamChannels(mainRows + extraMerged + otherRows)
-                merged = mergedMain
-            }
-            pickedLanguageMainOn() -> {
-                mergedMain = mergedLanguageChannels(mainRows, extraMerged)
-                merged = mergedMain + otherRows
-            }
-            else -> {
-                mergedMain = null
-                merged = mainRows + extraMerged + otherRows
-            }
-        }
-        if (mergedMain != null) meta.put("malayalam", JSONObject().put("count", mergedMain.size).put("at", now))
+        val merged = mergePickedLanguages(
+            mainRowsOf = { language -> rowsByPlaylist[mainIdFor(language)].orEmpty() },
+            rowsOf = { playlist -> rowsByPlaylist[playlist.id] ?: readCache(cacheFile(playlist.id)) },
+        )
+        val all = mergeWithCustom(merged, otherRows)
+        if (mainPlaylistEnabled) meta.put("malayalam", JSONObject().put("count", all.size).put("at", now))
         prefs.edit().putString(KEY_PLAYLIST_META, meta.toString()).apply()
         lastRefreshAt = now
-        merged to problems
+        all to problems
     }
 
     /**
@@ -1453,10 +1628,10 @@ class ChannelStore(context: Context) {
         try {
             val channels = cachedAll()
             if (channels.isNotEmpty()) runCatching { checkAlive(channels, force) }
-            if (!mergeMalayalam() && !pickedLanguageMainOn()) return@withContext
+            if (!mainPlaylistEnabled) return@withContext
             // When a chosen link fails, the merge picks another link for that channel.
             // Test the new picks too, so the list shows a working link when one exists.
-            val extraPasses = maxOf(1, extraSourcesFor(chosenLanguage).size)
+            val extraPasses = maxOf(1, chosenLanguages.sumOf { extraSources(it).size })
             for (pass in 0..extraPasses) {
                 val untested = cachedAll().filter { statusTime(it.url) == 0L }
                 if (untested.isEmpty()) break
@@ -1477,7 +1652,7 @@ class ChannelStore(context: Context) {
             val dead = deadChannelUrls()
             if (dead.isEmpty()) return@withContext
             // Test dead links from every list, also the links the merged list does not pick now.
-            val all = if (mergeMalayalam() || pickedLanguageMainOn()) savedRows() else cachedAll()
+            val all = if (mainPlaylistEnabled) savedRows() else cachedAll()
             val channels = all.filter { it.url in dead }
             if (channels.isEmpty()) {
                 // These dead links are not in the playlists any more, so they need no more tests.
@@ -1487,6 +1662,45 @@ class ChannelStore(context: Context) {
             runCatching { checkAlive(channels, force = true) }
         } finally {
             aliveCheckLock.unlock()
+        }
+    }
+
+    /**
+     * The other saved links for the same channel, best first: links that did not fail the link test
+     * come before dead links, then the picture quality for the measured network speed.
+     */
+    fun altLinksFor(channel: Channel, exclude: Set<String> = emptySet()): List<Channel> {
+        val key = channelMatchKey(channel.name).ifEmpty { return emptyList() }
+        val dead = deadChannelUrls()
+        val tier = networkQualityTier
+        val rows = (savedRows() + customRows() + builtinLinksFor(channel.name)).filter {
+            it.url != channel.url && it.url !in exclude && channelMatchKey(it.name) == key
+        }
+        return rows.sortedWith { a, b ->
+            val da = a.url in dead
+            val db = b.url in dead
+            if (da != db) return@sortedWith if (da) 1 else -1
+            val sa = channelQualityScore(a.name)
+            val sb = channelQualityScore(b.name)
+            val ab = betterQualityForTier(tier, sa, sb)
+            val ba = betterQualityForTier(tier, sb, sa)
+            when {
+                ab && !ba -> -1
+                ba && !ab -> 1
+                else -> a.url.compareTo(b.url)
+            }
+        }
+    }
+
+    /** Tests all saved links of a channel again, so the list can pick a link that works. */
+    suspend fun retestChannelLinks(channel: Channel) = withContext(Dispatchers.IO) {
+        val key = channelMatchKey(channel.name)
+        val links = (savedRows() + customRows() + builtinLinksFor(channel.name) + listOf(channel))
+            .filter { it.url == channel.url || (key.isNotEmpty() && channelMatchKey(it.name) == key) }
+            .distinctBy { it.url }
+        if (links.isEmpty()) return@withContext
+        aliveCheckLock.withLock {
+            runCatching { checkAlive(links, force = true) }
         }
     }
 
@@ -1544,16 +1758,27 @@ class ChannelStore(context: Context) {
         runCatching { statusJson().getJSONObject(url).getLong("at") }.getOrDefault(0L)
 
     /** True when the channel link answers with an HTTP success or redirect to the player's user agents. */
-    private fun probe(client: OkHttpClient, channel: Channel): Boolean {
+    private fun probe(client: OkHttpClient, channel: Channel): ProbeResult {
         var url = channel.url
         val scheme = url.substringBefore("://", "").lowercase()
         if (scheme == "udp" || scheme == "rtp") {
             val proxied = rewriteUdpUrl(url, udpProxy)
             // Without a proxy the link cannot be checked with HTTP, so keep it visible.
-            if (proxied == url) return true
+            if (proxied == url) return ProbeResult(true)
             url = proxied
         }
-        return probeHttp(client, channel, url, playbackAgents(channel.userAgent, defaultUserAgent))
+        val agents = playbackAgents(channel.userAgent, defaultUserAgent)
+        // English movie links must also play fast and in English, so they get the stricter test.
+        if (channel.fastCheck) return ProbeResult(probeFastStream(client, channel, url, agents, minMovieKbps()))
+        // For a playlist link, also fetch the first video segment, so a list with dead video is marked down.
+        return probePlayableResult(client, channel, url, agents)
+    }
+
+    /** Minimum speed for an English movie link: 30% of the measured network speed, between 400 and 1500 kbps. */
+    private fun minMovieKbps(): Long {
+        val net = networkKbps
+        if (net <= 0L) return 1000L
+        return (net * 30 / 100).coerceIn(400L, 1500L)
     }
 
     /** Checks the channel links and saves which ones answer. Links checked in the last day are skipped unless [force]. */
@@ -1582,7 +1807,13 @@ class ChannelStore(context: Context) {
         toCheck.map { ch ->
             async {
                 gate.withPermit {
-                    val ok = probe(probeClient, ch)
+                    var result = probe(probeClient, ch)
+                    if (!result.ok && !result.definitive) {
+                        // A link can fail once on a busy or slow network. Try it again before it is marked down.
+                        delay(600)
+                        result = probe(probeClient, ch)
+                    }
+                    val ok = result.ok
                     synchronized(status) {
                         status.put(ch.url, JSONObject().put("ok", ok).put("at", now))
                     }
@@ -1615,9 +1846,15 @@ class ChannelStore(context: Context) {
             if (!response.isSuccessful) error("the server replied with HTTP ${response.code}")
             var body = response.body?.string().orEmpty()
             if (playlist.language != null) body = M3uParser.filterByLanguage(body, playlist.language)
+            // A list that only adds links keeps every row: the merge drops the rows with no known channel.
+            // Its groups can be country names, not movie groups, so the movie filter must not drop them.
+            if (playlist.movieOnly && !playlist.knownOnly) body = M3uParser.filterMovies(body)
             var channels = M3uParser.parse(body)
-            if (channels.isEmpty()) error("no channels were found in the playlist")
+            // A link-only extra list with zero known channels adds nothing. It is not an error.
+            if (channels.isEmpty() && !playlist.knownOnly) error("no channels were found in the playlist")
             channels = when {
+                // English movie channels all go to one Movies group, so they sit with the other movie channels.
+                playlist.movieOnly -> channels.map { it.copy(group = "Movies", fastCheck = true) }
                 playlist.forceGroup != null -> channels.map { it.copy(group = playlist.forceGroup) }
                 else -> channels.map { if (it.group.isBlank()) it.copy(group = playlist.name) else it }
             }
@@ -1633,6 +1870,12 @@ class ChannelStore(context: Context) {
         fun extraId(language: String, index: Int): String {
             val slug = language.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
             return "$slug-extra-${index + 1}"
+        }
+
+        /** The id and cache name of an added language's main list: "english-movies-main", "tamil-main". */
+        fun languageMainId(language: String): String {
+            val slug = language.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+            return "$slug-main"
         }
 
         const val DEFAULT_URL = "https://iptv-org.github.io/iptv/languages/mal.m3u"
@@ -1660,8 +1903,9 @@ class ChannelStore(context: Context) {
         private val SYNC_SKIP_KEYS = setOf(
             "last_channel", "last_refresh_at", "last_group", "channel_status", "recent_channels", "playlist_meta",
             "recent_searches", "buffer_auto_set", "language_chosen", "pin_hash", "lock_settings", "tmdb_key",
-            "update_skipped_version", "network_kbps", "link_check_version",
+            "update_skipped_version", "network_kbps", "link_check_version", "extra_sources",
         )
+        private const val KEY_EXTRA_SOURCES = "extra_sources"
         private const val KEY_URL = "playlist_url"
         private const val KEY_FAVORITES = "favorites"
         private const val KEY_GROUP = "last_group"
@@ -1761,6 +2005,7 @@ class ChannelStore(context: Context) {
         private const val KEY_SOLID_INFO_BAR = "solid_info_bar"
         private const val KEY_LANGUAGE_CHOSEN = "language_chosen"
         private const val KEY_CHOSEN_LANGUAGE = "chosen_language"
+        private const val KEY_CHOSEN_LANGUAGES = "chosen_languages"
     }
 }
 
@@ -1768,24 +2013,263 @@ class ChannelStore(context: Context) {
  * Tests a link the way the player opens it: a plain GET with the channel headers and each player user agent.
  * A 400, 404 or 410 reply will not change with another user agent, so it stops at once.
  */
-internal fun probeHttp(client: OkHttpClient, channel: Channel, url: String, agents: List<String>): Boolean {
-    fun attempt(agent: String): Pair<Boolean, Int?> {
-        val builder = Request.Builder().url(url).header("User-Agent", agent)
-        // Send the channel's own headers too (Origin, Cookie and so on), as playback does.
+/** Result of a link test. [definitive] is true when the server clearly refuses the link, so a retry will not help. */
+internal data class ProbeResult(val ok: Boolean, val definitive: Boolean = false)
+
+internal fun probeHttp(client: OkHttpClient, channel: Channel, url: String, agents: List<String>): Boolean =
+    probeHttpResult(client, channel, url, agents).ok
+
+/** The request the player makes for a link: the channel headers and one player user agent. */
+private fun channelRequest(channel: Channel, url: String, agent: String): Request {
+    val builder = Request.Builder().url(url).header("User-Agent", agent)
+    // Send the channel's own headers too (Origin, Cookie and so on), as playback does.
+    channel.headers.forEach { (k, v) ->
+        if (!k.equals("User-Agent", ignoreCase = true) && !k.equals("Referer", ignoreCase = true) && !k.equals("Range", ignoreCase = true)) {
+            builder.header(k, v)
+        }
+    }
+    if (!channel.referrer.isNullOrBlank()) builder.header("Referer", channel.referrer)
+    return builder.build()
+}
+
+/** True for a reply code that will not change with another user agent. */
+private fun refused(code: Int?): Boolean = code == 400 || code == 401 || code == 404 || code == 410
+
+internal fun probeHttpResult(client: OkHttpClient, channel: Channel, url: String, agents: List<String>): ProbeResult {
+    for (agent in agents) {
+        val code = try {
+            client.newCall(channelRequest(channel, url, agent)).execute().use { it.code }
+        } catch (e: Exception) {
+            null
+        }
+        if (code != null && code in 200..399) return ProbeResult(true)
+        if (refused(code)) return ProbeResult(false, definitive = true)
+    }
+    return ProbeResult(false)
+}
+
+/** Reads up to [maxBytes] of a link with the channel headers. Null when the request fails. */
+private fun readLinkPrefix(
+    client: OkHttpClient,
+    channel: Channel,
+    url: String,
+    agent: String,
+    maxBytes: Int,
+): Pair<Int, ByteArray>? {
+    return try {
+        client.newCall(channelRequest(channel, url, agent)).execute().use { response ->
+            val code = response.code
+            if (code !in 200..399) return code to ByteArray(0)
+            val stream = response.body.byteStream()
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            while (out.size() < maxBytes) {
+                val n = stream.read(buffer)
+                if (n == -1) break
+                out.write(buffer, 0, minOf(n, maxBytes - out.size()))
+            }
+            code to out.toByteArray()
+        }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/**
+ * Tests that a link plays: the link must answer, and when it is an HLS playlist, its first video
+ * variant and first video segment (or init part) must deliver data too.
+ */
+internal fun probePlayableResult(
+    client: OkHttpClient,
+    channel: Channel,
+    url: String,
+    agents: List<String>,
+): ProbeResult {
+    val mapUri = Regex("""URI="([^"]+)"""")
+    var currentUrl = url
+    var usedAgent = ""
+    var depth = 0
+    while (depth < 4) {
+        val maxBytes = if (depth == 0) 32 * 1024 else 16 * 1024
+        var bytes: ByteArray? = null
+        for (agent in agents) {
+            val r = readLinkPrefix(client, channel, currentUrl, agent, maxBytes)
+            if (r != null && r.first in 200..399) {
+                usedAgent = agent
+                bytes = r.second
+                break
+            }
+            if (refused(r?.first)) return ProbeResult(false, definitive = true)
+        }
+        if (bytes == null || bytes.isEmpty()) return ProbeResult(false)
+        val text = bytes.toString(Charsets.UTF_8).trimStart()
+        // A direct stream sends video data, not a playlist: the link works.
+        if (!text.startsWith("#EXTM3U")) return ProbeResult(depth == 0)
+        val lines = text.lines()
+        val variantPos = lines.indexOfFirst { it.startsWith("#EXT-X-STREAM-INF", ignoreCase = true) }
+        if (variantPos >= 0) {
+            val variant = lines.drop(variantPos + 1)
+                .firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim()
+                ?: return ProbeResult(false)
+            currentUrl = currentUrl.toHttpUrlOrNull()?.resolve(variant)?.toString() ?: return ProbeResult(false)
+            depth++
+            continue
+        }
+        // A media playlist: open the first video segment or its init part.
+        val segmentUri = lines.firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim()
+            ?: lines.firstOrNull { it.trim().startsWith("#EXT-X-MAP:", ignoreCase = true) }
+                ?.let { mapUri.find(it)?.groupValues?.get(1) }
+            ?: return ProbeResult(false)
+        val segmentUrl = currentUrl.toHttpUrlOrNull()?.resolve(segmentUri)?.toString() ?: return ProbeResult(false)
+        val seg = readLinkPrefix(client, channel, segmentUrl, usedAgent, 32 * 1024) ?: return ProbeResult(false)
+        return ProbeResult(seg.first in 200..399 && seg.second.size >= 1024)
+    }
+    return ProbeResult(false)
+}
+
+/**
+ * Tests an English movie link for smooth playback. The link must answer fast and deliver at least
+ * [minKbps]. For an HLS list the test opens the first video variant and the first media segment.
+ * It also rejects a list with only non-English sound tracks and a picture below 480p.
+ */
+internal fun probeFastStream(
+    client: OkHttpClient,
+    channel: Channel,
+    url: String,
+    agents: List<String>,
+    minKbps: Long,
+): Boolean {
+    val fast = client.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
+        .build()
+
+    fun buildRequest(target: String, agent: String): Request {
+        val builder = Request.Builder().url(target).header("User-Agent", agent)
         channel.headers.forEach { (k, v) ->
             if (!k.equals("User-Agent", ignoreCase = true) && !k.equals("Referer", ignoreCase = true) && !k.equals("Range", ignoreCase = true)) {
                 builder.header(k, v)
             }
         }
         if (!channel.referrer.isNullOrBlank()) builder.header("Referer", channel.referrer)
+        return builder.build()
+    }
+
+    data class Sample(val code: Int, val bytes: ByteArray, val firstByteMs: Long, val elapsedMs: Long)
+
+    // Downloads a small part of a stream and measures the wait for the first byte and the speed.
+    fun sample(target: String, agent: String, maxBytes: Int, limitMs: Long): Sample? {
+        val start = System.currentTimeMillis()
         return try {
-            client.newCall(builder.build()).execute().use { response ->
-                if (response.code in 200..399) true to response.code else false to response.code
+            fast.newCall(buildRequest(target, agent)).execute().use { response ->
+                if (response.code !in 200..399) return Sample(response.code, ByteArray(0), 0, 0)
+                val stream = response.body?.byteStream() ?: return Sample(response.code, ByteArray(0), 0, 0)
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(16 * 1024)
+                var first = 0L
+                var total = 0
+                while (total < maxBytes) {
+                    val n = stream.read(buffer)
+                    if (n == -1) break
+                    if (n > 0 && first == 0L) first = System.currentTimeMillis() - start
+                    val take = minOf(n, maxBytes - total)
+                    out.write(buffer, 0, take)
+                    total += take
+                    if (System.currentTimeMillis() - start > limitMs) break
+                }
+                Sample(response.code, out.toByteArray(), first, (System.currentTimeMillis() - start).coerceAtLeast(1L))
             }
         } catch (e: Exception) {
-            false to null
+            null
         }
     }
+
+    fun resolve(base: String, link: String): String =
+        base.toHttpUrlOrNull()?.resolve(link)?.toString() ?: link
+
+    val height = Regex("""RESOLUTION=\d+x(\d+)""")
+    val language = Regex("LANGUAGE=\"([^\"]*)\"")
+    val mapUri = Regex("URI=\"([^\"]+)\"")
+
+    // True when the list has sound tracks and none of them is English.
+    fun hasOnlyForeignAudio(text: String): Boolean {
+        val audioLines = text.lineSequence().filter { line ->
+            line.startsWith("#EXT-X-MEDIA:", ignoreCase = true) && line.contains("TYPE=AUDIO", ignoreCase = true)
+        }.toList()
+        if (audioLines.isEmpty()) return false
+        val langs = audioLines.mapNotNull { language.find(it)?.groupValues?.get(1)?.trim()?.lowercase() }
+            .filter { it.isNotEmpty() }
+        if (langs.isEmpty()) return false
+        return langs.none { it == "en" || it == "eng" || it == "english" || it.startsWith("en-") || it.startsWith("en_") }
+    }
+
+    fun attempt(agent: String): Pair<Boolean, Int?> {
+        val firstSample = sample(url, agent, 64 * 1024, 2_000L) ?: return false to null
+        if (firstSample.code == 400 || firstSample.code == 404 || firstSample.code == 410) return false to firstSample.code
+        if (firstSample.code !in 200..399) return false to firstSample.code
+        val firstText = firstSample.bytes.toString(Charsets.UTF_8).trimStart()
+        if (!firstText.startsWith("#EXTM3U")) {
+            // A direct stream: the first bytes are already video data.
+            val kbps = firstSample.bytes.size * 8000L / firstSample.elapsedMs
+            return (firstSample.bytes.size >= 32 * 1024 && firstSample.firstByteMs <= 4000L && kbps >= minKbps) to firstSample.code
+        }
+        var currentUrl = url
+        var text = firstText
+        var segment: Sample? = null
+        var depth = 0
+        while (depth < 3) {
+            if (hasOnlyForeignAudio(text)) return false to firstSample.code
+            val lines = text.lines()
+            val variantIndex = lines.indexOfFirst { it.startsWith("#EXT-X-STREAM-INF", ignoreCase = true) }
+            if (variantIndex < 0) {
+                // Media list: open the first media segment (or its init file).
+                val segmentUri = lines.firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim()
+                    ?: lines.firstOrNull { it.trim().startsWith("#EXT-X-MAP:", ignoreCase = true) }
+                        ?.let { mapUri.find(it)?.groupValues?.get(1) }
+                    ?: return false to firstSample.code
+                segment = sample(resolve(currentUrl, segmentUri), agent, 128 * 1024, 2_500L)
+                break
+            }
+            // Master list: pick the first variant that is at least 480p when a size is given.
+            var pick: String? = null
+            var sawHeight = false
+            var foundPlayable = false
+            for (i in variantIndex until lines.size) {
+                val line = lines[i].trim()
+                if (!line.startsWith("#EXT-X-STREAM-INF", ignoreCase = true)) continue
+                val next = lines.drop(i + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim()
+                if (next.isNullOrEmpty()) continue
+                val h = height.find(line)?.groupValues?.get(1)?.toIntOrNull()
+                if (h != null) {
+                    sawHeight = true
+                    if (h < 480) continue
+                }
+                foundPlayable = true
+                pick = next
+                break
+            }
+            if (sawHeight && !foundPlayable) return false to firstSample.code
+            if (pick == null) {
+                pick = lines.drop(variantIndex + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim()
+                    ?: return false to firstSample.code
+            }
+            val nextUrl = resolve(currentUrl, pick)
+            val next = sample(nextUrl, agent, 64 * 1024, 2_000L) ?: return false to firstSample.code
+            if (next.code !in 200..399) return false to next.code
+            val nextText = next.bytes.toString(Charsets.UTF_8).trimStart()
+            if (!nextText.startsWith("#EXTM3U")) return false to next.code
+            currentUrl = nextUrl
+            text = nextText
+            depth++
+        }
+        val data = segment ?: return false to firstSample.code
+        if (data.code !in 200..399) return false to data.code
+        val kbps = data.bytes.size * 8000L / data.elapsedMs
+        val ok = data.bytes.size >= 48 * 1024 && data.firstByteMs <= 4000L && kbps >= minKbps
+        return ok to firstSample.code
+    }
+
     for (agent in agents) {
         val (ok, code) = attempt(agent)
         if (ok) return true

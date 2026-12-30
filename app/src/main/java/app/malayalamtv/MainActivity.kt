@@ -170,6 +170,15 @@ fun App() {
     fun applyChannelPrefs() {
         channels = store.visibleChannels(allChannels)
         settingsVersion++
+        // A link test can make the merge pick another link for a channel. Reload the merged list for it.
+        scope.launch {
+            val latest = store.cachedAll()
+            if (latest.isNotEmpty() && latest != allChannels) {
+                allChannels = latest
+                channels = store.visibleChannels(allChannels)
+                settingsVersion++
+            }
+        }
     }
 
     fun toggleFavoriteWithToast(url: String) {
@@ -215,6 +224,8 @@ fun App() {
             // Dead channels go away when the test ends, if the viewer turned that option on.
             if (loaded.isNotEmpty()) {
                 store.checkAliveSaved(forceCheck)
+                // Try links that failed before again, so a working link that failed once comes back at once.
+                if (store.hideDeadChannels) store.checkDeadSaved()
                 // The link test can hide dead channels and change the merged pick to another working link.
                 val latest = store.cachedAll()
                 allChannels = latest.ifEmpty { loaded }
@@ -343,17 +354,27 @@ fun App() {
     }
 
     // A channel that can't play is tried from the other playlists (same channel name).
+    // The merged list has one row per channel, so its other links come from the saved playlist rows.
     fun tryFailover(failed: Channel): Boolean {
         if (!store.failoverToOtherPlaylists) return false
         val tried = failedUrls + failed.url
         failedUrls = tried
         val name = failed.name.trim().lowercase()
         val plain = plainChannelName(failed.name).lowercase()
-        val alt = allChannels.firstOrNull { it.url !in tried && it.name.trim().lowercase() == name }
+        val listed = allChannels.firstOrNull { it.url !in tried && it.name.trim().lowercase() == name }
             ?: allChannels.firstOrNull {
                 it.url !in tried && it.group.equals(failed.group, ignoreCase = true) &&
                     plainChannelName(it.name).lowercase() == plain
             }
+        val alt = listed ?: store.altLinksFor(failed, tried).firstOrNull()?.let { link ->
+            // Keep the channel's name, group and logo. Only the link changes.
+            failed.copy(
+                url = link.url,
+                userAgent = link.userAgent?.takeIf { it.isNotBlank() } ?: failed.userAgent,
+                referrer = link.referrer?.takeIf { it.isNotBlank() } ?: failed.referrer,
+                headers = failed.headers + link.headers,
+            )
+        }
         if (alt == null) return false
         markChannelDead(failed)
         playChannel(alt)
@@ -411,10 +432,10 @@ fun App() {
             allChannels = saved
             channels = store.visibleChannels(saved)
             loading = false
-            // Links tested in the last day keep their saved result, so an open does not test every link again.
-            refresh(showSpinner = false, forceCheck = false)
+            // Test every link on each app start, so links that are down go to Hidden channels at once.
+            refresh(showSpinner = false, forceCheck = true)
         } else {
-            refresh(showSpinner = true, forceCheck = false)
+            refresh(showSpinner = true, forceCheck = true)
         }
     }
 
@@ -605,9 +626,9 @@ fun App() {
             Box(Modifier.fillMaxSize()) {
                 GlassBackground()
                 LanguageScreen(
-                    currentName = store.chosenLanguage,
-                    onPick = { option ->
-                        store.chooseLanguage(option)
+                    currentNames = store.chosenLanguages,
+                    onDone = { options ->
+                        store.pickLanguages(options.map { it.name })
                         languageChosen = true
                     },
                 )

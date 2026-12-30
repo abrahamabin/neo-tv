@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "languages": {
+    "Malayalam": [
+      {
+        "name": "binief/iptv-url",
+        "url": "https://raw.githubusercontent.com/binief/iptv-url/main/malayalam.m3u"
+      },
+      {
+        "name": "nexonic-iptv",
+        "url": "https://raw.githubusercontent.com/nexonic-technologies/nexonic-iptv/main/playlists/languages/ml.m3u"
+      }
+    ],
+    "English Movies": [
+      {
+        "name": "nexonic-iptv",
+        "url": "https://raw.githubusercontent.com/nexonic-technologies/nexonic-iptv/main/playlists/languages/en.m3u",
+        "knownOnly": true
+      },
+      {
+        "name": "iptv-org Movies",
+        "url": "https://iptv-org.github.io/iptv/categories/movies.m3u",
+        "knownOnly": true
+      }
+    ],
+    "Tamil": [
+      {
+        "name": "nexonic-iptv",
+        "url": "https://raw.githubusercontent.com/nexonic-technologies/nexonic-iptv/main/playlists/languages/ta.m3u",
+        "knownOnly": true
+      },
+      {
+        "name": "India Free TV Hub",
+        "url": "https://raw.githubusercontent.com/salmankaran24-ship-it/india-free-tv-hub/main/playlist.m3u",
+        "language": "Tamil"
+      }
+    ],
+    "Telugu": [
+      {
+        "name": "nexonic-iptv",
+        "url": "https://raw.githubusercontent.com/nexonic-technologies/nexonic-iptv/main/playlists/languages/te.m3u",
+        "knownOnly": true
+      },
+      {
+        "name": "India Free TV Hub",
+        "url": "https://raw.githubusercontent.com/salmankaran24-ship-it/india-free-tv-hub/main/playlist.m3u",
+        "language": "Telugu"
+      }
+    ],
+    "Hindi": [
+      {
+        "name": "nexonic-iptv",
+        "url": "https://raw.githubusercontent.com/nexonic-technologies/nexonic-iptv/main/playlists/languages/hi.m3u",
+        "knownOnly": true
+      },
+      {
+        "name": "India Free TV Hub",
+        "url": "https://raw.githubusercontent.com/salmankaran24-ship-it/india-free-tv-hub/main/playlist.m3u",
+        "language": "Hindi"
+      }
+    ]
+  }
+}

@@ -14,6 +14,8 @@ data class Channel(
     val headers: Map<String, String> = emptyMap(),
     /** The name in the playlist before the viewer's rename or the tidier names. Keeps keys stable. */
     val originalName: String? = null,
+    /** True for an English movie channel: the link test also checks speed, picture size and language. */
+    val fastCheck: Boolean = false,
 )
 
 const val GROUP_ALL = "All"
@@ -143,6 +145,21 @@ object M3uParser {
     fun filterByLanguage(text: String, language: String): String {
         val wanted = language.trim()
         if (wanted.isEmpty()) return text
+        return filterBlocks(text) { attrs, _ ->
+            attrs["tvg-language"]?.split(';')?.any { it.trim().equals(wanted, ignoreCase = true) } == true
+        }
+    }
+
+    /**
+     * Keeps only English movie channels: a movie group title, no old-movie name (70s, 80s, classic),
+     * not a very low picture quality and not a channel in another language.
+     */
+    fun filterMovies(text: String): String = filterBlocks(text) { attrs, name ->
+        isMovieGroup(attrs["group-title"].orEmpty()) && isEnglishMovie(name, attrs["tvg-id"].orEmpty())
+    }
+
+    /** Keeps the #EXTINF blocks whose attributes and name pass [keepAttrs]. The header line stays. */
+    private fun filterBlocks(text: String, keepAttrs: (Map<String, String>, String) -> Boolean): String {
         val out = StringBuilder()
         val block = StringBuilder()
         var keep = false
@@ -162,8 +179,8 @@ object M3uParser {
                 flush()
                 val comma = commaOutsideQuotes(line)
                 val attrs = parseAttrs(if (comma >= 0) line.substring(0, comma) else line)
-                keep = attrs["tvg-language"]?.split(';')
-                    ?.any { it.trim().equals(wanted, ignoreCase = true) } == true
+                val name = if (comma >= 0) line.substring(comma + 1).trim() else ""
+                keep = keepAttrs(attrs, name)
                 block.append(raw).append('\n')
                 continue
             }
@@ -305,6 +322,42 @@ private val LANGUAGE_PAREN = Regex(
     """\(\s*(?:hindi|tamil|telugu|malayalam|kannada|bengali|marathi|gujarati|punjabi|assamese|bhojpuri|urdu|odia|nepali|maithili|english)\s*\)""",
     RegexOption.IGNORE_CASE,
 )
+private val MOVIE_GROUP = Regex("""\b(?:movie|movies|cinema|film|films)\b""", RegexOption.IGNORE_CASE)
+
+/** True for a channel group with movie channels, such as "Movies", "Movies;Series" or "Classic;Movies". */
+fun isMovieGroup(group: String): Boolean = MOVIE_GROUP.containsMatchIn(group)
+
+/** Old-movie names: "70s Cinema", "80s Rewind", "1970s Movies", "Classic Movies", "Movie Classics". */
+private val OLD_MOVIE_NAME = Regex("""\b(?:classic|classics)\b|\b(?:19)?[2-9]0s\b""", RegexOption.IGNORE_CASE)
+
+/** Name words that mark a channel in another language, such as "Cine Mexicano" or "FILMBOX+ Romania". */
+private val NON_ENGLISH_NAME = Regex(
+    """\b(?:hindi|tamil|telugu|malayalam|kannada|bengali|marathi|gujarati|punjabi|urdu|arabic|spanish|espanol|español|portuguese|french|german|italian|turkish|polish|romania|romanian|hungary|hungarian|czech|bulgaria|bulgarian|ukraine|ukrainian|russian|vietnam|vietnamese|indonesia|indonesian|pakistan|pakistani|mexico|mexicano|mexicana|romantico|latin|latina|brazil|brazilian|adria|balkan|bollywood|filipino|thai)\b""",
+    RegexOption.IGNORE_CASE,
+)
+
+/** Feed names in the tvg-id, such as "@Romania" or "@Vietnam", for a channel feed in another language. */
+private val NON_ENGLISH_FEED = Regex(
+    """@(?:Romania|Hungary|CzechRepublic|Slovakia|Bulgaria|Ukraine|Russia|Vietnam|Indonesia|Mexico|Brazil|Pakistan|Israel|Turkey|Poland|Adria|Balkan|India|Arabia|MiddleEast)\b""",
+    RegexOption.IGNORE_CASE,
+)
+
+/** True for an old-movie channel name: 70s, 80s, 90s, 1970s or classic movies. */
+fun isOldMovieChannel(name: String): Boolean = OLD_MOVIE_NAME.containsMatchIn(name)
+
+/** True when the channel name has a picture quality tag below 480p, such as (360p) or (240p). */
+fun isVeryLowQuality(name: String): Boolean {
+    val score = channelQualityScore(name)
+    return score in 1 until (480 * 2 + 1)
+}
+
+/** True for a channel name or tvg-id feed that is clearly in another language. */
+fun isNonEnglishChannel(name: String, tvgId: String = ""): Boolean =
+    NON_ENGLISH_NAME.containsMatchIn(name) || NON_ENGLISH_FEED.containsMatchIn(tvgId)
+
+/** True for an English movie channel that is not old, not very low quality and not in another language. */
+fun isEnglishMovie(name: String, tvgId: String = ""): Boolean =
+    !isOldMovieChannel(name) && !isVeryLowQuality(name) && !isNonEnglishChannel(name, tvgId)
 private val TRAILING_HD = Regex("""\s+hd$""", RegexOption.IGNORE_CASE)
 private val NON_NAME_CHARS = Regex("""[^a-z0-9]+""")
 private val QUALITY_HEIGHT = Regex("""(\d{3,4})\s*([pi])\b""", RegexOption.IGNORE_CASE)
@@ -420,6 +473,7 @@ private fun mergeRows(
                 userAgent = channel.userAgent?.takeIf { it.isNotBlank() } ?: old.channel.userAgent,
                 referrer = channel.referrer?.takeIf { it.isNotBlank() } ?: old.channel.referrer,
                 headers = old.channel.headers + channel.headers,
+                fastCheck = old.channel.fastCheck || channel.fastCheck,
             )
         } else {
             channel

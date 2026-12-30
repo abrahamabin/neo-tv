@@ -714,6 +714,49 @@ private fun InfoPanel(content: @Composable () -> Unit) {
 }
 
 @Composable
+private fun LanguageMultiDialog(
+    selected: List<String>,
+    onDone: (List<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val accent = LocalAppearance.current.accent
+    var picked by remember { mutableStateOf(selected) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Languages") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = "Tap to select one or more. The first one you select is the main list. The others are added after it.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                LANGUAGES.forEach { option ->
+                    val order = picked.indexOf(option.name)
+                    TextButton(
+                        onClick = {
+                            picked = if (order >= 0) picked - option.name else picked + option.name
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = (if (order >= 0) "${order + 1}.  " else "      ") + option.name,
+                            color = if (order >= 0) accent else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = if (order >= 0) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = picked.isNotEmpty(), onClick = { onDone(picked) }) { Text("Done") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
 private fun ChoiceDialog(
     title: String,
     options: List<String>,
@@ -939,6 +982,7 @@ private fun PlaylistsSection(
 ) {
     var malayalamUrl by remember { mutableStateOf(store.playlistUrl) }
     var chosenLanguage by remember { mutableStateOf(store.chosenLanguage) }
+    var chosenLanguages by remember { mutableStateOf(store.chosenLanguages) }
     var mainOn by remember { mutableStateOf(store.mainPlaylistEnabled) }
     var languageDialog by remember { mutableStateOf(false) }
     var custom by remember { mutableStateOf(store.customPlaylists()) }
@@ -975,12 +1019,12 @@ private fun PlaylistsSection(
 
     Heading("Playlists")
     ValueRow(
-        title = "Language",
-        value = chosenLanguage,
-        caption = "The main playlist loads the channels of this language. A new language loads its own channels.",
+        title = "Languages",
+        value = chosenLanguages.joinToString(", "),
+        caption = "The first language is the main list. Add more languages to show their channels after it. For example, Malayalam + English Movies shows both lists, and the Movies group shows movie channels from both.",
     ) { languageDialog = true }
     PlaylistHeader(
-        name = chosenLanguage,
+        name = chosenLanguages.joinToString(" + "),
         url = shortUrl(malayalamUrl),
         count = store.playlistCount("malayalam"),
         updatedAt = store.playlistUpdatedAt("malayalam"),
@@ -1004,7 +1048,7 @@ private fun PlaylistsSection(
         onClick = onRefresh,
     )
     IconActionRow("Edit", Icons.Rounded.Edit, accent) { editDefault = true }
-    IconActionRow("Names editor", Icons.Rounded.Tune, accent) { namesFor = Playlist("malayalam", chosenLanguage, malayalamUrl) }
+    IconActionRow("Names editor", Icons.Rounded.Tune, accent) { namesFor = Playlist("malayalam", chosenLanguage, malayalamUrl, movieOnly = store.chosenLanguages.firstOrNull()?.let { name -> LANGUAGES.firstOrNull { it.name == name }?.movieOnly } == true) }
 
     custom.forEach { playlist ->
         Spacer(Modifier.height(2.dp))
@@ -1171,14 +1215,12 @@ private fun PlaylistsSection(
         )
     }
     if (languageDialog) {
-        ChoiceDialog(
-            title = "Language",
-            options = LANGUAGES.map { it.name },
-            selectedIndex = LANGUAGES.indexOfFirst { it.name == chosenLanguage },
-            onSelect = { index ->
-                val option = LANGUAGES[index]
-                store.chooseLanguage(option)
-                chosenLanguage = option.name
+        LanguageMultiDialog(
+            selected = chosenLanguages,
+            onDone = { names ->
+                store.pickLanguages(names)
+                chosenLanguages = store.chosenLanguages
+                chosenLanguage = store.chosenLanguage
                 malayalamUrl = store.playlistUrl
                 mainOn = store.mainPlaylistEnabled
                 languageDialog = false
@@ -1633,6 +1675,7 @@ private fun ChannelsSection(
     var ordered by remember(allChannels) { mutableStateOf(store.visibleChannels(allChannels)) }
     val accent = LocalAppearance.current.accent
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     when (mode) {
         "order" -> {
@@ -1927,8 +1970,16 @@ private fun ChannelsSection(
                                 tint = accent,
                                 onClick = {
                                     store.showChannel(channelKey(channel))
-                                    if (dead) store.markChannelWorking(channel.url)
                                     hidden = store.hiddenChannels
+                                    if (dead) {
+                                        // Test the channel's links again. Another link may work while this one is down.
+                                        store.markChannelWorking(channel.url)
+                                        scope.launch {
+                                            store.retestChannelLinks(channel)
+                                            deadTick++
+                                            onChannelPrefsChanged()
+                                        }
+                                    }
                                     deadTick++
                                     onChannelPrefsChanged()
                                 },

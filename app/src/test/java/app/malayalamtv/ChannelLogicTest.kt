@@ -287,6 +287,78 @@ class ChannelLogicTest {
     }
 
     @Test
+    fun englishLanguageShowsMovieChannelsOnly() {
+        val english = LANGUAGES.first { it.name == "English Movies" }
+        assertTrue(english.movieOnly)
+        assertEquals("https://iptv-org.github.io/iptv/languages/eng.m3u", english.url)
+        val sources = extraSourcesFor("English Movies")
+        assertEquals(2, sources.size)
+        assertTrue(sources.all { it.knownOnly })
+        val text = """
+            #EXTM3U
+            #EXTINF:-1 group-title="Movies",AMC Europe (1080p)
+            https://a/1
+            #EXTINF:-1 group-title="Movies;Series",50 Cent Action (720p)
+            https://a/2
+            #EXTINF:-1 group-title="Classic;Movies",70s Cinema
+            https://a/3
+            #EXTINF:-1 group-title="Movies",80s Rewind
+            https://a/6
+            #EXTINF:-1 group-title="Movies",Classic Movies Channel
+            https://a/7
+            #EXTINF:-1 group-title="Movies",TVS Drive In Movie (360p)
+            https://a/8
+            #EXTINF:-1 group-title="Movies",Cine Mexicano (720p)
+            https://a/9
+            #EXTINF:-1 group-title="Movies",AMC Europe Romania (576i)
+            https://a/10
+            #EXTINF:-1 tvg-id="WarnerTV.ro@Romania" group-title="Movies",Warner TV (Romania) (576i)
+            https://a/11
+            #EXTINF:-1 group-title="News",Random News (1080p)
+            https://a/4
+            #EXTINF:-1 group-title="Entertainment",Some Show
+            https://a/5
+        """.trimIndent()
+        // Old movie channels, very low quality and other-language channels stay out.
+        assertEquals(
+            listOf("AMC Europe (1080p)", "50 Cent Action (720p)"),
+            M3uParser.parse(M3uParser.filterMovies(text)).map { it.name },
+        )
+        assertTrue(isMovieGroup("Movies"))
+        assertTrue(isMovieGroup("Classic;Movies"))
+        assertFalse(isMovieGroup("News"))
+        assertFalse(isMovieGroup("Entertainment"))
+        assertTrue(isOldMovieChannel("70s Cinema"))
+        assertTrue(isOldMovieChannel("80s Rewind"))
+        assertTrue(isOldMovieChannel("1970s Movies"))
+        assertTrue(isOldMovieChannel("Cinevault 80s (540p)"))
+        assertTrue(isOldMovieChannel("Classic Movies Channel"))
+        assertFalse(isOldMovieChannel("00s Replay"))
+        assertFalse(isOldMovieChannel("AMC Thrillers (1080p)"))
+        assertTrue(isVeryLowQuality("TVS Drive In Movie (360p)"))
+        assertTrue(isVeryLowQuality("Classic Cinema (240p)"))
+        assertFalse(isVeryLowQuality("Movies! (480p)"))
+        assertFalse(isVeryLowQuality("AMC Europe (1080p)"))
+        assertFalse(isVeryLowQuality("24 Hour Free Movies"))
+        assertTrue(isNonEnglishChannel("Cine Mexicano (720p)"))
+        assertTrue(isNonEnglishChannel("FILMBOX+ Comedy Romania"))
+        assertTrue(isNonEnglishChannel("Warner TV (Romania) (576i)", "WarnerTV.ro@Romania"))
+        assertFalse(isNonEnglishChannel("AMC Thrillers (1080p)"))
+        assertFalse(isNonEnglishChannel("MBC 2 (1080p)", "MBC2.ae@SD"))
+        assertEquals("English Movies", normalizeLanguage("English"))
+        assertEquals("Malayalam", normalizeLanguage("Malayalam"))
+    }
+
+    @Test
+    fun builtInExtraSourcesCoverTheExtraLanguages() {
+        assertTrue(EXTRA_SOURCES_URL.endsWith("/extra-sources.json"))
+        for (language in listOf("Malayalam", "English Movies", "Tamil", "Telugu", "Hindi")) {
+            assertTrue(extraSourcesFor(language).isNotEmpty())
+            assertEquals(BUILTIN_EXTRA_SOURCES[language], extraSourcesFor(language))
+        }
+    }
+
+    @Test
     fun languageFilterKeepsOnlyOneLanguage() {
         val text = """
             #EXTM3U
@@ -582,6 +654,170 @@ class ChannelLogicTest {
             assertFalse(probeHttp(client, missing, missing.url, playbackAgents(null, null)))
             // A 404 does not depend on the user agent, so it stops after the first try.
             assertEquals(1, requests.get())
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun fastMovieCheckRejectsSlowForeignAndLowQualityStreams() {
+        val segment = ByteArray(200 * 1024) { 1 }
+        val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        val worker = Thread {
+            try {
+                while (!server.isClosed) {
+                    val socket = server.accept()
+                    socket.use { s ->
+                        val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+                        val requestLine = reader.readLine() ?: return@use
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        val path = requestLine.split(' ').getOrNull(1).orEmpty()
+                        val (type, body) = when (path) {
+                            "/master.m3u8" -> "application/vnd.apple.mpegurl" to (
+                                "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",LANGUAGE=\"en\"\n" +
+                                    "#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\nmedia.m3u8\n"
+                                ).toByteArray()
+                            "/media.m3u8" -> "application/vnd.apple.mpegurl" to
+                                "#EXTM3U\n#EXTINF:6,\nseg.ts\n".toByteArray()
+                            "/foreign.m3u8" -> "application/vnd.apple.mpegurl" to (
+                                "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",LANGUAGE=\"hi\"\n" +
+                                    "#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\nmedia.m3u8\n"
+                                ).toByteArray()
+                            "/low.m3u8" -> "application/vnd.apple.mpegurl" to (
+                                "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=640x360\nmedia.m3u8\n"
+                                ).toByteArray()
+                            "/slow.m3u8" -> "application/vnd.apple.mpegurl" to
+                                "#EXTM3U\n#EXTINF:6,\nsmall.ts\n".toByteArray()
+                            "/small.ts" -> "video/mp2t" to ByteArray(1024) { 1 }
+                            else -> "video/mp2t" to segment
+                        }
+                        val header = "HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+                        s.getOutputStream().write(header.toByteArray())
+                        s.getOutputStream().write(body)
+                        s.getOutputStream().flush()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        worker.isDaemon = true
+        worker.start()
+        try {
+            val client = OkHttpClient.Builder()
+                .connectTimeout(2, TimeUnit.SECONDS)
+                .readTimeout(2, TimeUnit.SECONDS)
+                .callTimeout(4, TimeUnit.SECONDS)
+                .build()
+            val base = "http://127.0.0.1:${server.localPort}"
+            fun check(path: String) = probeFastStream(
+                client,
+                Channel("Movie", "$base$path", "Movies", null, null, fastCheck = true),
+                "$base$path",
+                listOf("TestAgent"),
+                minKbps = 500,
+            )
+            // A fast English 720p stream passes.
+            assertTrue(check("/master.m3u8"))
+            // A stream with only a non-English sound track fails.
+            assertFalse(check("/foreign.m3u8"))
+            // A stream with only a 360p picture fails.
+            assertFalse(check("/low.m3u8"))
+            // A stream that sends too little data fails.
+            assertFalse(check("/slow.m3u8"))
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun builtinLinkIsUsedWhenThePlaylistLinkIsDead() {
+        val main = Channel("Asianet Cinema (576p)", "https://b-tr1.planetcast.in/asianet/master.m3u8", "Movies", null, null)
+        val builtin = builtinLinksFor(main.name)
+        assertEquals(1, builtin.size)
+        val extra = Channel("Asianet Cinema", "https://p-tr1.planetcast.in/asianet/master.m3u8", "India", null, null)
+        // When the main link and another link are dead, the CloudFront link is picked. The main name stays.
+        val dead = setOf(main.url, extra.url)
+        val byBuiltin = mergeLanguageChannels(listOf(main), builtin + extra, isDead = { it in dead })
+        assertEquals(1, byBuiltin.size)
+        assertEquals("Asianet Cinema (576p)", byBuiltin[0].name)
+        assertEquals("Movies", byBuiltin[0].group)
+        assertEquals("https://d2de7cj2i2iwkc.cloudfront.net/asianet/master.m3u8", byBuiltin[0].url)
+        // When the builtin link is dead too, the other working link is picked.
+        val dead2 = setOf(main.url, builtin[0].url)
+        val byExtra = mergeLanguageChannels(listOf(main), builtin + extra, isDead = { it in dead2 })
+        assertEquals(extra.url, byExtra[0].url)
+        // The builtin link joins in any spelling of the channel name.
+        assertEquals(builtin[0].url, builtinLinksFor("Asianet Cinema (576p) [Geo-locked]")[0].url)
+        assertTrue(builtinLinksFor("Asianet News").isEmpty())
+    }
+
+    @Test
+    fun otherLanguageRowsStayOutOfTheMalayalamList() {
+        fun ch(name: String, group: String) = Channel(name, "https://example.com/$name", group, null, null)
+        val mainKeys = setOf(channelMatchKey("Asianet News (1080p)"), channelMatchKey("Asianet Cinema (576p)"))
+        assertTrue(isMalayalamExtraChannel(ch("Asianet News (1080p)", "Malayalam News"), mainKeys))
+        assertTrue(isMalayalamExtraChannel(ch("Kaumudy TV (720p)", "Malayalam Entertainment"), mainKeys))
+        assertTrue(isMalayalamExtraChannel(ch("KCL TV (720p)", "Kerala Local"), mainKeys))
+        // A channel of the main list from an extra list with country groups stays in.
+        assertTrue(isMalayalamExtraChannel(ch("Asianet Cinema", "India"), mainKeys))
+        // Kids and Sports rows from the extra list in other languages stay out.
+        assertFalse(isMalayalamExtraChannel(ch("Kochu TV (576p) [Geo-locked]", "Kids (India)"), mainKeys))
+        assertFalse(isMalayalamExtraChannel(ch("Sony Yay! (1080p)", "Kids (India)"), mainKeys))
+        assertFalse(isMalayalamExtraChannel(ch("Sony Sports Ten 1 HD (1080p)", "Sports (India)"), mainKeys))
+        assertFalse(isMalayalamExtraChannel(ch("Unknown Movie Channel", "Classic;Comedy;Movies"), mainKeys))
+    }
+
+    @Test
+    fun linkTestMarksAPlaylistWithDeadVideoAsDown() {
+        val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        val worker = Thread {
+            try {
+                while (!server.isClosed) {
+                    val socket = server.accept()
+                    socket.use { s ->
+                        val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+                        val requestLine = reader.readLine() ?: return@use
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        val path = requestLine.split(' ').getOrNull(1).orEmpty()
+                        val (code, body) = when (path) {
+                            "/live.m3u8" -> 200 to "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nmedia.m3u8\n".toByteArray()
+                            "/media.m3u8" -> 200 to "#EXTM3U\n#EXTINF:6,\nseg.ts\n".toByteArray()
+                            "/seg.ts" -> 200 to ByteArray(64 * 1024) { 1 }
+                            "/dead.m3u8" -> 200 to "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\ndeadmedia.m3u8\n".toByteArray()
+                            "/deadmedia.m3u8" -> 200 to "#EXTM3U\n#EXTINF:6,\nwrong.ts\n".toByteArray()
+                            "/wrong.ts" -> 404 to ByteArray(0)
+                            else -> 404 to ByteArray(0)
+                        }
+                        val type = if (path.endsWith(".m3u8")) "application/vnd.apple.mpegurl" else "video/mp2t"
+                        val header = "HTTP/1.1 $code X\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+                        s.getOutputStream().write(header.toByteArray())
+                        s.getOutputStream().write(body)
+                        s.getOutputStream().flush()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        worker.isDaemon = true
+        worker.start()
+        try {
+            val client = OkHttpClient.Builder()
+                .connectTimeout(2, TimeUnit.SECONDS)
+                .readTimeout(2, TimeUnit.SECONDS)
+                .callTimeout(4, TimeUnit.SECONDS)
+                .build()
+            val base = "http://127.0.0.1:${server.localPort}"
+            val good = Channel("Good", "$base/live.m3u8", "News", null, null)
+            assertTrue(probePlayableResult(client, good, good.url, listOf("TestAgent")).ok)
+            // The playlist and media list answer, but the video segment is missing: the link is down.
+            val dead = Channel("Dead", "$base/dead.m3u8", "News", null, null)
+            assertFalse(probePlayableResult(client, dead, dead.url, listOf("TestAgent")).ok)
         } finally {
             server.close()
         }
