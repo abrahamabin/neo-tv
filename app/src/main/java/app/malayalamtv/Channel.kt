@@ -20,6 +20,22 @@ const val GROUP_ALL = "All"
 const val GROUP_FAVORITES = "★ Favorites"
 const val GROUP_RECENT = "Recent"
 
+/** User agents the player tries, in order. Some servers reject one agent and accept another. */
+const val FALLBACK_PLAYER_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+const val TV_PLAYER_UA =
+    "Mozilla/5.0 (Linux; Android 13; SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+const val VLC_PLAYER_UA = "VLC/3.0.20 LibVLC/3.0.20"
+
+/** The user agents to try for a channel: its own or the default first, then the player fallbacks. */
+fun playbackAgents(channelUserAgent: String?, defaultUserAgent: String?): List<String> =
+    buildList {
+        (channelUserAgent?.takeIf { it.isNotBlank() } ?: defaultUserAgent?.takeIf { it.isNotBlank() })?.let { add(it) }
+        add(FALLBACK_PLAYER_UA)
+        add(TV_PLAYER_UA)
+        add(VLC_PLAYER_UA)
+    }.distinct()
+
 /**
  * Parses an M3U/M3U8 playlist. Reads the name, group, logo, tvg-id, per-channel User-Agent, Referer and
  * other request headers from #EXTINF attributes, #EXTVLCOPT, #EXTHTTP and link parameters after "|".
@@ -118,6 +134,43 @@ object M3uParser {
             reset()
         }
         return out
+    }
+
+    /**
+     * Keeps only the entries whose #EXTINF tvg-language is [language], for a list with many languages.
+     * "Hindi;English" counts as Hindi. The header line and every other line stay as they are.
+     */
+    fun filterByLanguage(text: String, language: String): String {
+        val wanted = language.trim()
+        if (wanted.isEmpty()) return text
+        val out = StringBuilder()
+        val block = StringBuilder()
+        var keep = false
+        fun flush() {
+            if (keep) out.append(block)
+            block.setLength(0)
+        }
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            if (line.startsWith("#EXTM3U", ignoreCase = true)) {
+                flush()
+                keep = false
+                out.append(raw).append('\n')
+                continue
+            }
+            if (line.startsWith("#EXTINF", ignoreCase = true)) {
+                flush()
+                val comma = commaOutsideQuotes(line)
+                val attrs = parseAttrs(if (comma >= 0) line.substring(0, comma) else line)
+                keep = attrs["tvg-language"]?.split(';')
+                    ?.any { it.trim().equals(wanted, ignoreCase = true) } == true
+                block.append(raw).append('\n')
+                continue
+            }
+            if (block.isNotEmpty()) block.append(raw).append('\n')
+        }
+        flush()
+        return out.toString()
     }
 
     /** The comma between #EXTINF attributes and the channel name, skipping commas inside quoted values. */
@@ -248,6 +301,10 @@ private val BRACKET_TAG = Regex("""\[[^\]]*]""")
 private val QUALITY_PAREN = Regex("""\(\s*\d{3,4}\s*[pi]\b[^)]*\)""", RegexOption.IGNORE_CASE)
 private val HD_PAREN = Regex("""\(\s*(?:hd|sd|fhd|uhd|4k)\s*\)""", RegexOption.IGNORE_CASE)
 private val PLACE_PAREN = Regex("""\(\s*(?:united kingdom|canada|india|palakkad|mcv|uk|usa)\s*\)""", RegexOption.IGNORE_CASE)
+private val LANGUAGE_PAREN = Regex(
+    """\(\s*(?:hindi|tamil|telugu|malayalam|kannada|bengali|marathi|gujarati|punjabi|assamese|bhojpuri|urdu|odia|nepali|maithili|english)\s*\)""",
+    RegexOption.IGNORE_CASE,
+)
 private val TRAILING_HD = Regex("""\s+hd$""", RegexOption.IGNORE_CASE)
 private val NON_NAME_CHARS = Regex("""[^a-z0-9]+""")
 private val QUALITY_HEIGHT = Regex("""(\d{3,4})\s*([pi])\b""", RegexOption.IGNORE_CASE)
@@ -262,6 +319,7 @@ fun channelMatchKey(name: String): String {
     s = QUALITY_PAREN.replace(s, " ")
     s = HD_PAREN.replace(s, " ")
     s = PLACE_PAREN.replace(s, " ")
+    s = LANGUAGE_PAREN.replace(s, " ")
     s = NON_NAME_CHARS.replace(s, " ")
     s = NAME_SPACES.replace(s.trim(), " ")
     return TRAILING_HD.replace(s, "").trim()
@@ -321,6 +379,25 @@ fun mergeChannels(
     rows: List<Channel>,
     isDead: (String) -> Boolean = { false },
     qualityTier: Int = QUALITY_HIGH,
+): List<Channel> = mergeRows(rows, extraFrom = rows.size, isDead = isDead, qualityTier = qualityTier)
+
+/**
+ * Merges the main list with extra link rows. It works as [mergeChannels], but an extra row never
+ * changes the name, group or logo of a channel from the main list; it only gives the link.
+ * A channel that is only in the extra rows keeps its own name, group and logo.
+ */
+fun mergeLanguageChannels(
+    mainRows: List<Channel>,
+    extraRows: List<Channel>,
+    isDead: (String) -> Boolean = { false },
+    qualityTier: Int = QUALITY_HIGH,
+): List<Channel> = mergeRows(mainRows + extraRows, extraFrom = mainRows.size, isDead = isDead, qualityTier = qualityTier)
+
+private fun mergeRows(
+    rows: List<Channel>,
+    extraFrom: Int,
+    isDead: (String) -> Boolean,
+    qualityTier: Int,
 ): List<Channel> {
     class Pick(val index: Int, var channel: Channel, var dead: Boolean, var score: Int)
     val picks = LinkedHashMap<String, Pick>()
@@ -331,19 +408,35 @@ fun mergeChannels(
         val old = picks[key]
         if (old == null) {
             picks[key] = Pick(index, channel, dead, score)
-        } else if (dead != old.dead) {
-            // A working link beats a dead link, also when the dead link has a better picture quality.
-            if (!dead) {
-                old.channel = channel
-                old.dead = dead
-                old.score = score
-            }
-        } else if (betterQualityForTier(qualityTier, score, old.score)) {
-            old.channel = channel
-            old.score = score
+            return@forEachIndexed
         }
+        // A working link beats a dead link, also when the dead link has a better picture quality.
+        val take = if (dead == old.dead) betterQualityForTier(qualityTier, score, old.score) else !dead
+        if (!take) return@forEachIndexed
+        // An extra link for a main channel keeps the main row's name, group and logo.
+        old.channel = if (index >= extraFrom && old.index < extraFrom) {
+            old.channel.copy(
+                url = channel.url,
+                userAgent = channel.userAgent?.takeIf { it.isNotBlank() } ?: old.channel.userAgent,
+                referrer = channel.referrer?.takeIf { it.isNotBlank() } ?: old.channel.referrer,
+                headers = old.channel.headers + channel.headers,
+            )
+        } else {
+            channel
+        }
+        old.dead = dead
+        old.score = score
     }
     return picks.values.sortedBy { it.index }.map { it.channel }
+}
+
+/**
+ * Keeps only the rows whose channel is also in [mainRows]. Extra lists that only add links use this,
+ * so they never bring in channels from another language or a new group.
+ */
+fun keepKnownChannels(rows: List<Channel>, mainRows: List<Channel>): List<Channel> {
+    val keys = mainRows.map { channelMatchKey(it.name) }.toSet()
+    return rows.filter { channelMatchKey(it.name) in keys }
 }
 
 /**
@@ -355,7 +448,7 @@ fun categoryRank(group: String): Int {
     val words = group.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() }
     fun has(vararg keys: String) = words.any { it in keys }
     return when {
-        has("religious") -> 4
+        has("religious", "devotional", "spiritual") -> 4
         has("movies", "movie") -> 0
         has("entertainment") -> 1
         has("news") -> 2

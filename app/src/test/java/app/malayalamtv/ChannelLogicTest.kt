@@ -1,10 +1,17 @@
 package app.malayalamtv
 
+import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.Calendar
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Tests for the pure logic that needs no device: channel names, filtering, versions and timers. */
 class ChannelLogicTest {
@@ -254,10 +261,116 @@ class ChannelLogicTest {
     fun malayalamSourcesAreMerged() {
         // The picked Malayalam playlist and two extra public lists. The streamline list link is dead (HTTP 404).
         assertEquals(2, MALAYALAM_EXTRA_SOURCES.size)
-        assertTrue(MALAYALAM_EXTRA_SOURCES.none { it.second.contains("open-tv-atlas", ignoreCase = true) })
-        assertTrue(MALAYALAM_EXTRA_SOURCES.none { it.second.contains("streamline", ignoreCase = true) })
-        assertTrue(MALAYALAM_EXTRA_SOURCES.all { it.second.startsWith("https://") && it.second.endsWith(".m3u") })
-        assertEquals(MALAYALAM_EXTRA_SOURCES.size, MALAYALAM_EXTRA_SOURCES.map { it.second }.distinct().size)
+        assertTrue(MALAYALAM_EXTRA_SOURCES.none { it.url.contains("open-tv-atlas", ignoreCase = true) })
+        assertTrue(MALAYALAM_EXTRA_SOURCES.none { it.url.contains("streamline", ignoreCase = true) })
+        assertTrue(MALAYALAM_EXTRA_SOURCES.all { it.url.startsWith("https://") && it.url.endsWith(".m3u") })
+        assertEquals(MALAYALAM_EXTRA_SOURCES.size, MALAYALAM_EXTRA_SOURCES.map { it.url }.distinct().size)
+    }
+
+    @Test
+    fun hindiTamilTeluguHaveExtraSources() {
+        for (language in listOf("Hindi", "Tamil", "Telugu")) {
+            val sources = extraSourcesFor(language)
+            assertEquals(2, sources.size)
+            assertTrue(sources.all { it.url.startsWith("https://") && it.url.endsWith(".m3u") })
+            assertEquals(sources.size, sources.map { it.url + it.language }.distinct().size)
+            // nexonic has the same channels as the main list with other links.
+            assertTrue(sources.any { it.name == "nexonic-iptv" && it.knownOnly })
+            // India Free TV Hub has all Indian languages, so each language keeps only its own rows.
+            assertTrue(sources.any { it.name == "India Free TV Hub" && it.language == language })
+        }
+        assertEquals(MALAYALAM_EXTRA_SOURCES, extraSourcesFor("Malayalam"))
+        assertTrue(extraSourcesFor("Bengali").isEmpty())
+        // The ids are stable, so the Malayalam extra caches keep their old names.
+        assertEquals("malayalam-extra-1", ChannelStore.extraId("Malayalam", 0))
+        assertEquals("hindi-extra-2", ChannelStore.extraId("Hindi", 1))
+    }
+
+    @Test
+    fun languageFilterKeepsOnlyOneLanguage() {
+        val text = """
+            #EXTM3U
+            #EXTINF:-1 tvg-language="Hindi" group-title="News",Aaj Tak
+            https://a/1
+            #EXTINF:-1 tvg-language="Tamil" group-title="News",News18 Tamil Nadu
+            https://a/2
+            #EXTINF:-1 tvg-language="Hindi;English" group-title="General",Sansad TV
+            https://a/3
+        """.trimIndent()
+        assertEquals(
+            listOf("News18 Tamil Nadu"),
+            M3uParser.parse(M3uParser.filterByLanguage(text, "Tamil")).map { it.name },
+        )
+        assertEquals(
+            listOf("Aaj Tak", "Sansad TV"),
+            M3uParser.parse(M3uParser.filterByLanguage(text, "Hindi")).map { it.name },
+        )
+        assertTrue(M3uParser.parse(M3uParser.filterByLanguage(text, "Telugu")).isEmpty())
+    }
+
+    @Test
+    fun extraListWithKnownOnlyDoesNotAddOtherChannels() {
+        fun row(name: String, url: String) = Channel(name, url, "News", null, null)
+        val main = listOf(row("Aaj Tak (1080p)", "https://a/1"), row("DD News (576p)", "https://a/2"))
+        val extra = listOf(
+            row("Aaj Tak", "https://b/1"),
+            row("Epic TV (Digital)", "https://b/2"),
+            row("DD News", "https://b/3"),
+        )
+        assertEquals(listOf("Aaj Tak", "DD News"), keepKnownChannels(extra, main).map { it.name })
+    }
+
+    @Test
+    fun languageExtrasMergeWithTheMainListAndKeepOrder() {
+        fun row(name: String, url: String, group: String) = Channel(name, url, group, null, null)
+        val main = listOf(
+            row("DD News (576p)", "https://a/1", "News"),
+            row("Dangal TV (576p)", "https://a/2", "Entertainment"),
+            row("Aastha TV (576p)", "https://a/3", "Religious"),
+            row("B4U Movies (576p)", "https://a/4", "Movies"),
+        )
+        val extra = listOf(
+            row("DD News", "https://b/1", "India"),
+            row("Dangal TV", "https://b/2", "India"),
+            row("Aastha TV", "https://b/3", "Devotional"),
+            row("DD Retro", "https://b/4", "General"),
+        )
+        // Two main links failed, so the working extra links take their place. One row per channel stays.
+        val dead = setOf("https://a/1", "https://a/2")
+        val merged = mergeLanguageChannels(main, extra, isDead = { it in dead })
+        assertEquals(
+            listOf("DD News (576p)", "Dangal TV (576p)", "Aastha TV (576p)", "B4U Movies (576p)", "DD Retro"),
+            merged.map { it.name },
+        )
+        assertEquals(
+            listOf("https://b/1", "https://b/2", "https://a/3", "https://a/4", "https://b/4"),
+            merged.map { it.url },
+        )
+        // Extra links do not change the group of a main channel. A new extra channel keeps its own group.
+        assertEquals(
+            listOf("News", "Entertainment", "Religious", "Movies", "General"),
+            merged.map { it.group },
+        )
+        assertEquals(
+            listOf("B4U Movies (576p)", "Dangal TV (576p)", "DD News (576p)", "DD Retro", "Aastha TV (576p)"),
+            merged.sortedBy { categoryRank(it.group) }.map { it.name },
+        )
+    }
+
+    @Test
+    fun extraLinkKeepsTheMainNameGroupAndTagsOnASlowNetwork() {
+        fun row(name: String, url: String, group: String) =
+            Channel(name, url, group, logo = "https://logo/$name", userAgent = null)
+        val main = listOf(row("Star Maa (1080p) [Not 24/7]", "https://a/1", "Entertainment"))
+        val extra = listOf(row("Star Maa", "https://b/1", "India"))
+        // The slow network picks the light extra link, but the main row's name, group, logo and tags stay.
+        val merged = mergeLanguageChannels(main, extra, qualityTier = QUALITY_LOW)
+        assertEquals(1, merged.size)
+        assertEquals("https://b/1", merged.first().url)
+        assertEquals("Star Maa (1080p) [Not 24/7]", merged.first().name)
+        assertEquals("Entertainment", merged.first().group)
+        assertEquals("https://logo/Star Maa (1080p) [Not 24/7]", merged.first().logo)
+        assertTrue(isPartTimeChannel(merged.first().name))
     }
 
     @Test
@@ -269,6 +382,48 @@ class ChannelLogicTest {
         assertEquals(channelMatchKey("Shalom Global (1080p)"), channelMatchKey("Shalom (Global)"))
         assertEquals(channelMatchKey("Anand TV"), channelMatchKey("Anand TV (United Kingdom) (720p) [Not 24/7]"))
         assertEquals(channelMatchKey("News Malayalam 24x7"), channelMatchKey("News Malayalam 24x7 (1080p)"))
+        // A language in brackets is a note, not part of the channel name.
+        assertEquals(channelMatchKey("DD Saptagiri (576p)"), channelMatchKey("DD Saptagiri (Telugu)"))
+        assertEquals(channelMatchKey("DD Yadagiri (576p)"), channelMatchKey("DD Yadagiri (Telugu)"))
+        assertEquals(channelMatchKey("DD Podhigai (576p)"), channelMatchKey("DD Podhigai (Tamil)"))
+    }
+
+    @Test
+    fun teluguExtraChannelsDoNotDuplicateTheMainRows() {
+        fun row(name: String, url: String, group: String) = Channel(name, url, group, null, null)
+        val main = listOf(
+            row("DD Saptagiri (576p)", "https://a/saptagiri", "General"),
+            row("DD Yadagiri (576p)", "https://a/yadagiri", "General"),
+            row("TV9 Telugu (1080p)", "https://a/tv9", "News"),
+        )
+        val hub = listOf(
+            row("DD Saptagiri (Telugu)", "https://b/saptagiri", "General"),
+            row("DD Yadagiri (Telugu)", "https://b/yadagiri", "General"),
+            row("TV9 Telugu", "https://b/tv9", "News"),
+            row("ETV Bal Bharat", "https://b/balbharat", "Kids"),
+        )
+        for (tier in listOf(QUALITY_HIGH, QUALITY_MEDIUM, QUALITY_LOW)) {
+            val merged = mergeLanguageChannels(main, hub, qualityTier = tier)
+            assertEquals(4, merged.size)
+            assertEquals(
+                listOf("DD Saptagiri (576p)", "DD Yadagiri (576p)", "TV9 Telugu (1080p)", "ETV Bal Bharat"),
+                merged.map { it.name },
+            )
+            // The main 576p links win while they are live. The 1080p TV9 link wins on a good network;
+            // on a slower network the light extra link wins, but the main name and group stay.
+            val tv9 = if (tier == QUALITY_HIGH) "https://a/tv9" else "https://b/tv9"
+            assertEquals(
+                listOf("https://a/saptagiri", "https://a/yadagiri", tv9, "https://b/balbharat"),
+                merged.map { it.url },
+            )
+            assertEquals("News", merged[2].group)
+        }
+        // A dead main link loses to the working extra link, and the main row stays.
+        val dead = setOf("https://a/saptagiri")
+        val merged = mergeLanguageChannels(main, hub, isDead = { it in dead })
+        assertEquals("https://b/saptagiri", merged.first().url)
+        assertEquals("DD Saptagiri (576p)", merged.first().name)
+        assertEquals("General", merged.first().group)
     }
 
     @Test
@@ -333,9 +488,10 @@ class ChannelLogicTest {
         assertEquals(3, categoryRank("General"))
         assertEquals(4, categoryRank("Religious"))
         assertEquals(4, categoryRank("Culture;Religious"))
-        val groups = listOf("Religious", "News", "Music", "Entertainment", "Movies", "General", "Religious")
+        assertEquals(4, categoryRank("Devotional"))
+        val groups = listOf("Religious", "News", "Music", "Entertainment", "Movies", "General", "Devotional")
         assertEquals(
-            listOf("Movies", "Entertainment", "News", "Music", "General", "Religious", "Religious"),
+            listOf("Movies", "Entertainment", "News", "Music", "General", "Religious", "Devotional"),
             groups.sortedBy { categoryRank(it) },
         )
     }
@@ -358,5 +514,76 @@ class ChannelLogicTest {
         )
         // The part-time mark stays, so the filter still hides it.
         assertTrue(isPartTimeChannel(merged.first().name))
+    }
+
+    @Test
+    fun playbackAgentsUseTheChannelThenTheFallbacks() {
+        assertEquals(
+            listOf("ChannelAgent", FALLBACK_PLAYER_UA, TV_PLAYER_UA, VLC_PLAYER_UA),
+            playbackAgents("ChannelAgent", "DefaultAgent"),
+        )
+        assertEquals(
+            listOf("DefaultAgent", FALLBACK_PLAYER_UA, TV_PLAYER_UA, VLC_PLAYER_UA),
+            playbackAgents(null, "DefaultAgent"),
+        )
+        assertEquals(
+            listOf(FALLBACK_PLAYER_UA, TV_PLAYER_UA, VLC_PLAYER_UA),
+            playbackAgents(FALLBACK_PLAYER_UA, null),
+        )
+    }
+
+    @Test
+    fun linkTestTriesThePlayerAgentsAndStopsOnNotFound() {
+        val requests = AtomicInteger(0)
+        val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        val worker = Thread {
+            try {
+                while (!server.isClosed) {
+                    val socket = server.accept()
+                    socket.use { s ->
+                        val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+                        val requestLine = reader.readLine() ?: return@use
+                        var agent: String? = null
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                            if (line.startsWith("User-Agent:", ignoreCase = true)) {
+                                agent = line.substringAfter(':').trim()
+                            }
+                        }
+                        requests.incrementAndGet()
+                        val path = requestLine.split(' ').getOrNull(1).orEmpty()
+                        val code = when {
+                            path == "/missing" -> 404
+                            agent == FALLBACK_PLAYER_UA -> 200
+                            else -> 403
+                        }
+                        val reply = "HTTP/1.1 $code X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        s.getOutputStream().write(reply.toByteArray())
+                        s.getOutputStream().flush()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        worker.isDaemon = true
+        worker.start()
+        try {
+            val client = OkHttpClient.Builder()
+                .connectTimeout(2, TimeUnit.SECONDS)
+                .readTimeout(2, TimeUnit.SECONDS)
+                .callTimeout(4, TimeUnit.SECONDS)
+                .build()
+            val base = "http://127.0.0.1:${server.localPort}"
+            val channel = Channel("Test", "$base/ok", "News", null, "ChannelAgent")
+            assertTrue(probeHttp(client, channel, channel.url, playbackAgents(channel.userAgent, null)))
+            requests.set(0)
+            val missing = Channel("Missing", "$base/missing", "News", null, null)
+            assertFalse(probeHttp(client, missing, missing.url, playbackAgents(null, null)))
+            // A 404 does not depend on the user agent, so it stops after the first try.
+            assertEquals(1, requests.get())
+        } finally {
+            server.close()
+        }
     }
 }

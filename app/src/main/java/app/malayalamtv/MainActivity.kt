@@ -215,12 +215,10 @@ fun App() {
             // Dead channels go away when the test ends, if the viewer turned that option on.
             if (loaded.isNotEmpty()) {
                 store.checkAliveSaved(forceCheck)
-                if (allChannels === loaded) {
-                    // The link test can change the merged pick to another working link.
-                    val latest = store.cachedAll()
-                    allChannels = latest.ifEmpty { loaded }
-                    channels = store.visibleChannels(allChannels)
-                }
+                // The link test can hide dead channels and change the merged pick to another working link.
+                val latest = store.cachedAll()
+                allChannels = latest.ifEmpty { loaded }
+                channels = store.visibleChannels(allChannels)
                 // Arms the daily dead-link test after the link status is known.
                 DailyRefresh.schedule(context, store)
             }

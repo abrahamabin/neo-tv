@@ -127,6 +127,7 @@ import app.malayalamtv.channelKey
 import app.malayalamtv.LocalAppearance
 import app.malayalamtv.RemoteButtons
 import app.malayalamtv.findActivity
+import app.malayalamtv.playbackAgents
 import app.malayalamtv.rewriteUdpUrl
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -156,12 +157,6 @@ private val ASPECT_OPTIONS = listOf(
 )
 private val ASPECT_LABELS = listOf("Fit", "Fill", "Zoom")
 private val SLEEP_OPTIONS = listOf(0 to "Off", 15 to "15 min", 30 to "30 min", 60 to "1 hour", 120 to "2 hours")
-
-private const val FALLBACK_UA =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-private const val TV_UA =
-    "Mozilla/5.0 (Linux; Android 13; SmartTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-private const val VLC_UA = "VLC/3.0.20 LibVLC/3.0.20"
 
 @OptIn(UnstableApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -197,12 +192,7 @@ fun PlayerScreen(
     // User agents to try, in order. Some servers reject one agent and accept another.
     val defaultAgent = store.defaultUserAgent
     val variants = remember(channel.url, channel.userAgent, defaultAgent) {
-        buildList {
-            (channel.userAgent?.takeIf { it.isNotBlank() } ?: defaultAgent?.takeIf { it.isNotBlank() })?.let { add(it) }
-            add(FALLBACK_UA)
-            add(TV_UA)
-            add(VLC_UA)
-        }.distinct()
+        playbackAgents(channel.userAgent, defaultAgent)
     }
     var tryIndex by remember(channel.url) { mutableIntStateOf(0) }
     var reload by remember(channel.url) { mutableIntStateOf(0) }
