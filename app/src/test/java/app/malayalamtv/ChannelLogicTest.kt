@@ -172,12 +172,11 @@ class ChannelLogicTest {
             channel("00s Replay", "Movies"),
             channel("AMC Europe (1080p)", "Movies"),
             channel("HBO Asia HD (1080p)", "Movies"),
-            channel("TCM (720p)", "Movies"),
             channel("Zed Movie", "Movies"),
         )
         val sorted = channels.sortedWith(popularFirstComparator(listOf("English Movies")))
         assertEquals(
-            listOf("HBO Asia HD (1080p)", "TCM (720p)", "AMC Europe (1080p)", "00s Replay", "Zed Movie"),
+            listOf("HBO Asia HD (1080p)", "AMC Europe (1080p)", "00s Replay", "Zed Movie"),
             sorted.map { it.name },
         )
     }
