@@ -714,7 +714,7 @@ private fun InfoPanel(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun LanguageMultiDialog(
+fun LanguageMultiDialog(
     selected: List<String>,
     onDone: (List<String>) -> Unit,
     onDismiss: () -> Unit,
@@ -2625,7 +2625,7 @@ private fun RemoteSection(store: ChannelStore, onOpenExtra: (SettingsExtra) -> U
         caption = "Give the remote's buttons your own action in the player.",
     ) { onOpenExtra(SettingsExtra.REMOTE_BUTTONS) }
     Heading("Player controls")
-    Caption("The player keeps every control in one row: Previous, Play/Pause, Next, Aspect, Quality, Audio, Subtitles, Sleep and More (reload and picture in picture).")
+    Caption("The player keeps every control in one row: Aspect, Quality, Audio, Subtitles, Sleep, More, Previous, Play/Pause and Next.")
 }
 
 @Composable

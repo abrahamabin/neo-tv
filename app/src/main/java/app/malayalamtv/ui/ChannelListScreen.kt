@@ -33,18 +33,23 @@ import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Newspaper
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,6 +66,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -83,6 +89,7 @@ import app.malayalamtv.Channel
 import app.malayalamtv.GROUP_ALL
 import app.malayalamtv.GROUP_FAVORITES
 import app.malayalamtv.GROUP_RECENT
+import android.content.pm.PackageManager
 import app.malayalamtv.LocalAppearance
 import app.malayalamtv.channelKey
 import app.malayalamtv.filterChannels
@@ -121,6 +128,8 @@ fun ChannelListScreen(
     onToggleFavorite: (String) -> Unit,
     onRefresh: () -> Unit,
     onSettings: () -> Unit,
+    languages: List<String> = emptyList(),
+    onLanguagesChange: (List<String>) -> Unit = {},
     bigLogos: Boolean = false,
     logoStyle: Int = 0,
     twoLineNames: Boolean = false,
@@ -176,6 +185,21 @@ fun ChannelListScreen(
         runCatching { firstCategory.requestFocus() }
     }
 
+    var showLanguages by remember { mutableStateOf(false) }
+    if (showLanguages) {
+        LanguageMultiDialog(
+            selected = languages,
+            onDone = { names ->
+                showLanguages = false
+                onLanguagesChange(names)
+            },
+            onDismiss = { showLanguages = false },
+        )
+    }
+
+    val context = LocalContext.current
+    val touchDevice = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) }
+
     BoxWithConstraints(
         Modifier.fillMaxSize(),
     ) {
@@ -195,6 +219,9 @@ fun ChannelListScreen(
                         onRefresh = onRefresh,
                         onSettings = onSettings,
                         small = true,
+                        languages = languages,
+                        onLanguageClick = { showLanguages = true },
+                        tablet = touchDevice,
                     )
                     Text(
                         text = "CATEGORIES",
@@ -204,7 +231,7 @@ fun ChannelListScreen(
                         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
                     )
                     LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
                     ) {
@@ -225,7 +252,6 @@ fun ChannelListScreen(
                         .fillMaxHeight()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
-                    SearchField(query, onQueryChange)
                     ListMeta(visible.size, shownGroup, if (channels.isEmpty()) null else error)
                     ChannelBody(visible, channels, loading, favorites, bigLogos, logoStyle, twoLineNames, numbers, onPlay, onToggleFavorite, onHide, query = query, error = error, onRefresh = onRefresh)
                 }
@@ -243,8 +269,10 @@ fun ChannelListScreen(
                     onRefresh = onRefresh,
                     onSettings = onSettings,
                     small = false,
+                    languages = languages,
+                    onLanguageClick = { showLanguages = true },
                 )
-                SearchField(query, onQueryChange)
+                Spacer(Modifier.height(8.dp))
                 LazyRow(
                     Modifier
                         .fillMaxWidth()
@@ -275,32 +303,78 @@ private fun Header(
     onRefresh: () -> Unit,
     onSettings: () -> Unit,
     small: Boolean,
+    languages: List<String> = emptyList(),
+    onLanguageClick: () -> Unit = {},
+    tablet: Boolean = false,
 ) {
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
             .padding(top = 12.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        val size = if (small) 19.sp else 24.sp
-        Text("Neo", color = Color.White, fontSize = size, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-        Text("TV", color = LocalAppearance.current.accent, fontSize = size, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-        Spacer(Modifier.weight(1f))
-        if (refreshing) {
-            CircularProgressIndicator(Modifier.size(20.dp), color = LocalAppearance.current.accent, strokeWidth = 2.dp)
-            Spacer(Modifier.width(6.dp))
+        if (tablet) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val size = if (small) 19.sp else 24.sp
+                Text("Neo", color = Color.White, fontSize = size, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                Text("TV", color = LocalAppearance.current.accent, fontSize = size, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                Spacer(Modifier.weight(1f))
+                if (refreshing) {
+                    CircularProgressIndicator(Modifier.size(20.dp), color = LocalAppearance.current.accent, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                }
+                ListIconButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh playlists",
+                    enabled = !refreshing && !loading,
+                    onClick = onRefresh,
+                )
+                ListIconButton(
+                    icon = Icons.Rounded.Settings,
+                    contentDescription = "Settings",
+                    onClick = onSettings,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            LanguageButton(
+                languages = languages,
+                onClick = onLanguageClick,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val size = if (small) 19.sp else 24.sp
+                Text("Neo", color = Color.White, fontSize = size, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                Text("TV", color = LocalAppearance.current.accent, fontSize = size, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                Spacer(Modifier.width(8.dp))
+                LanguageButton(
+                    languages = languages,
+                    onClick = onLanguageClick,
+                    modifier = Modifier.widthIn(max = if (small) 150.dp else 200.dp),
+                )
+                Spacer(Modifier.weight(1f))
+                if (refreshing) {
+                    CircularProgressIndicator(Modifier.size(20.dp), color = LocalAppearance.current.accent, strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                }
+                ListIconButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = "Refresh playlists",
+                    enabled = !refreshing && !loading,
+                    onClick = onRefresh,
+                )
+                ListIconButton(
+                    icon = Icons.Rounded.Settings,
+                    contentDescription = "Settings",
+                    onClick = onSettings,
+                )
+            }
         }
-        ListIconButton(
-            icon = Icons.Rounded.Refresh,
-            contentDescription = "Refresh playlists",
-            enabled = !refreshing && !loading,
-            onClick = onRefresh,
-        )
-        ListIconButton(
-            icon = Icons.Rounded.Settings,
-            contentDescription = "Settings",
-            onClick = onSettings,
-        )
     }
 }
 
@@ -327,6 +401,50 @@ private fun ListIconButton(
                 contentDescription = contentDescription,
                 tint = if (focused) LocalAppearance.current.accent else if (enabled) Color.White else Color.White.copy(alpha = 0.4f),
                 modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LanguageButton(languages: List<String>, onClick: () -> Unit, modifier: Modifier = Modifier.fillMaxWidth()) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val accent = LocalAppearance.current.accent
+    val label = if (languages.isEmpty()) "Choose languages" else languages.joinToString(" + ")
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = if (focused) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f),
+        border = BorderStroke(if (focused) 2.dp else 1.dp, if (focused) accent else Color.White.copy(alpha = 0.12f)),
+        interactionSource = interaction,
+        modifier = modifier,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Translate,
+                contentDescription = "Change languages",
+                tint = accent,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = label,
+                color = Color.White,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.6f),
+                modifier = Modifier.size(18.dp),
             )
         }
     }

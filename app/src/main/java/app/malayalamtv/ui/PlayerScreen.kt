@@ -172,6 +172,8 @@ fun PlayerScreen(
     onAspectChanged: (Int) -> Unit,
     inline: Boolean = false,
     onEnterFullscreen: () -> Unit = {},
+    onPlayingChanged: ((Boolean) -> Unit)? = null,
+    onTogglePlayReady: (((() -> Unit)) -> Unit)? = null,
     onFailover: (Channel) -> Boolean = { false },
     /** Moves to the next channel in the list after the channel failed. True when it moved. */
     onAutoNext: ((Channel) -> Boolean)? = null,
@@ -312,6 +314,7 @@ fun PlayerScreen(
     val touchDevice = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) }
     // On a TV the viewer uses the remote, so the bottom control bar is not shown.
     val isTv = !touchDevice
+    val isPortrait = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
     var sideLevel by remember { mutableStateOf<Pair<Int, Float>?>(null) }
     LaunchedEffect(sideLevel) {
         if (sideLevel != null) {
@@ -677,6 +680,13 @@ fun PlayerScreen(
         ticks++
     }
 
+    LaunchedEffect(player) {
+        onTogglePlayReady?.invoke { touch(); togglePlay() }
+    }
+    LaunchedEffect(playing) {
+        onPlayingChanged?.invoke(playing)
+    }
+
     val canPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
         context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
     val rootFocus = remember { FocusRequester() }
@@ -835,7 +845,7 @@ fun PlayerScreen(
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                     if (inline) {
-                        onEnterFullscreen()
+                        if (!isPortrait) onEnterFullscreen() else touch()
                         true
                     } else if (native.repeatCount > 0) {
                         // A long press of OK always opens the player options.
@@ -863,7 +873,7 @@ fun PlayerScreen(
                 }
                 KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {
                     if (inline) {
-                        onEnterFullscreen()
+                        if (!isPortrait) onEnterFullscreen() else touch()
                         true
                     } else if (!showControls) {
                         touch()
@@ -879,14 +889,19 @@ fun PlayerScreen(
         }
     }
 
-    Box(
+    Column(
         Modifier
-            .then(if (inline) Modifier.fillMaxWidth().aspectRatio(16f / 9f) else Modifier.fillMaxSize())
-            .background(Color.Black)
-            .onPreviewKeyEvent(handleRootKey)
-            .focusRequester(rootFocus)
-            .focusable(),
+            .then(if (inline) Modifier.fillMaxWidth() else Modifier.fillMaxSize())
+            .background(Color.Black),
     ) {
+        Box(
+            Modifier
+                .then(if (inline) Modifier.fillMaxWidth().aspectRatio(16f / 9f) else Modifier.fillMaxSize().weight(1f))
+                .background(Color.Black)
+                .onPreviewKeyEvent(handleRootKey)
+                .focusRequester(rootFocus)
+                .focusable(),
+        ) {
         val exo = player
         AndroidView(
             factory = { ctx ->
@@ -922,8 +937,13 @@ fun PlayerScreen(
                 .fillMaxSize()
                 .pointerInput(inline) {
                     detectTapGestures {
-                        if (inline) onEnterFullscreen()
-                        else if (showControls) showControls = false else touch()
+                        if (inline && isPortrait) {
+                            onEnterFullscreen()
+                        } else if (showControls) {
+                            showControls = false
+                        } else {
+                            touch()
+                        }
                     }
                 }
                 .playerSideSwipes(touchDevice && store.touchSideGestures) { sideLevel = it },
@@ -1004,14 +1024,14 @@ fun PlayerScreen(
             }
         }
 
-        if (inline) {
+        if (inline && (showControls || loadingChannel)) {
             // Small player above the channel list: close it, or go full screen.
-                            Row(
-                    Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = if (store.solidInfoBar) 1f else 0.55f))
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+            Row(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = if (store.solidInfoBar) 1f else 0.55f))
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FocusIconButton(
@@ -1067,7 +1087,7 @@ fun PlayerScreen(
                     }
                 }
             }
-        }
+        }   // closes if (inline)
 
         if ((showControls || loadingChannel) && !inline) {
             // Top bar: channel name and actions. It shows while a channel loads.
@@ -1195,7 +1215,9 @@ fun PlayerScreen(
                 }
             }
         }
-    }
+    }   // closes Box
+
+    }   // closes Column
 
     when (dialog) {
         "channels" -> AlertDialog(
@@ -1456,7 +1478,7 @@ fun PlayerScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ControlButton(
+internal fun ControlButton(
     icon: ImageVector,
     label: String,
     selected: Boolean = false,

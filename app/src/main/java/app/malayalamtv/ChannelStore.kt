@@ -423,17 +423,22 @@ class ChannelStore(context: Context) {
             prefs.edit().putString(KEY_CHOSEN_LANGUAGES, list.joinToString("\u001f")).apply()
         }
 
+    /** True after a language change that dropped the main language, so the app plays the first channel of the new main language. */
+    var languageSwitchPending: Boolean = false
+
     /** Sets the picked languages in order and clears the old channel copy when the choice changed. */
     fun pickLanguages(names: List<String>) {
         val list = names.map { normalizeLanguage(it) }
             .filter { name -> LANGUAGES.any { it.name == name } }
             .distinct()
         if (list.isEmpty()) return
+        val oldMain = chosenLanguage
         val changed = !languageChosen || chosenLanguages != list
         val first = LANGUAGES.first { it.name == list.first() }
         chosenLanguages = list
         chosenLanguage = first.name
         playlistUrl = first.url
+        languageSwitchPending = oldMain !in list
         languageChosen = true
         // The viewer picked languages, so the main playlist must be on to show their channels.
         mainPlaylistEnabled = true
@@ -2011,7 +2016,7 @@ class ChannelStore(context: Context) {
         private const val MAX_RECENT = 20
 
         /** The player's control cards, in their default order. */
-        val DEFAULT_OPTION_CARDS = listOf("previous", "playpause", "next", "aspect", "quality", "audio", "subtitles", "sleep", "more")
+        val DEFAULT_OPTION_CARDS = listOf("aspect", "quality", "audio", "subtitles", "sleep", "more", "previous", "playpause", "next")
         private const val SYNC_KEY_PREFIX = "sync_"
         /** Settings that stay on this device in Sync: its own state, its PIN and its keys. */
         private val SYNC_SKIP_KEYS = setOf(

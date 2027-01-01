@@ -32,13 +32,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -201,6 +205,20 @@ fun App() {
         ).show()
     }
 
+    fun playChannel(channel: Channel) {
+        store.lastChannelUrl = channel.url
+        store.addRecent(channel.url)
+        recent = store.recentUrls()
+        val wasPlaying = playing != null
+        playing = channel
+        // A channel change from the player keeps the current view: full screen stays full screen.
+        if (!wasPlaying) {
+            val useInline = touchDevice && store.smallVideoWindow
+            inline = useInline
+            fullscreen = !useInline
+        }
+    }
+
     fun refresh(showSpinner: Boolean, forceCheck: Boolean = true, notify: Boolean = false) {
         if (refreshing) return
         refreshing = true
@@ -232,6 +250,12 @@ fun App() {
                 channels = store.visibleChannels(allChannels)
                 // Arms the daily dead-link test after the link status is known.
                 DailyRefresh.schedule(context, store)
+                // After a language change that dropped the main language, play the first channel of the new list.
+                if (store.languageSwitchPending) {
+                    store.languageSwitchPending = false
+                    val first = channels.firstOrNull()
+                    if (first != null) playChannel(first)
+                }
             }
         }
     }
@@ -322,20 +346,6 @@ fun App() {
         playing = null
         inline = false
         fullscreen = false
-    }
-
-    fun playChannel(channel: Channel) {
-        store.lastChannelUrl = channel.url
-        store.addRecent(channel.url)
-        recent = store.recentUrls()
-        val wasPlaying = playing != null
-        playing = channel
-        // A channel change from the player keeps the current view: full screen stays full screen.
-        if (!wasPlaying) {
-            val useInline = touchDevice && store.smallVideoWindow
-            inline = useInline
-            fullscreen = !useInline
-        }
     }
 
     // A channel link that failed for good goes into the dead list: the list hides it now,
@@ -640,6 +650,8 @@ fun App() {
 
             val current = playing
             val miniPlayer = current != null && inline && !fullscreen
+            var miniTogglePlay by remember(current, inline, fullscreen) { mutableStateOf<(() -> Unit)?>(null) }
+            var miniPlaying by remember(current, inline, fullscreen) { mutableStateOf(true) }
             val closePlayer = {
                 playing = null
                 inline = false
@@ -699,6 +711,8 @@ fun App() {
                             },
                             inline = true,
                             onEnterFullscreen = { fullscreen = true },
+                            onPlayingChanged = { v -> miniPlaying = v },
+                            onTogglePlayReady = { fn -> miniTogglePlay = fn },
                             onFailover = { ch -> tryFailover(ch) },
                             onAutoNext = { ch -> tryNextOnFailure(ch) },
                             onDead = { ch -> markChannelDead(ch) },
@@ -727,6 +741,12 @@ fun App() {
                                 onToggleFavorite = { url -> toggleFavoriteWithToast(url) },
                                 onRefresh = { refresh(showSpinner = channels.isEmpty()) },
                                 onSettings = { tab = MainTab.SETTINGS },
+                                languages = store.chosenLanguages,
+                                onLanguagesChange = { names ->
+                                    store.pickLanguages(names)
+                                    group = GROUP_ALL
+                                    refresh(showSpinner = channels.isEmpty())
+                                },
                                 bigLogos = bigLogos,
                                 logoStyle = logoStyle,
                                 twoLineNames = twoLineNames,
@@ -798,7 +818,15 @@ fun App() {
                             }
                         }
                     }
-                    MainBottomBar(tab = tab, onTab = { tab = it })
+                    MainBottomBar(
+                        tab = tab,
+                        onTab = { tab = it },
+                        miniPlayer = miniPlayer,
+                        onPrevChannel = if (miniPlayer && current != null) ({ cycleChannel(-1) }) else null,
+                        onTogglePlay = if (miniPlayer && current != null) (miniTogglePlay ?: {}) else null,
+                        onNextChannel = if (miniPlayer && current != null) ({ cycleChannel(1) }) else null,
+                        playing = miniPlaying,
+                    )
                 }
             }
 
@@ -982,7 +1010,15 @@ private fun UpdateActionRow(
 }
 
 @Composable
-private fun MainBottomBar(tab: MainTab, onTab: (MainTab) -> Unit) {
+private fun MainBottomBar(
+    tab: MainTab,
+    onTab: (MainTab) -> Unit,
+    miniPlayer: Boolean = false,
+    onPrevChannel: (() -> Unit)? = null,
+    onTogglePlay: (() -> Unit)? = null,
+    onNextChannel: (() -> Unit)? = null,
+    playing: Boolean = true,
+) {
     val accent = LocalAppearance.current.accent
     Row(
         Modifier
@@ -991,6 +1027,7 @@ private fun MainBottomBar(tab: MainTab, onTab: (MainTab) -> Unit) {
             .glass(RoundedCornerShape(26.dp), strong = true)
             .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         MainTab.entries.forEach { item ->
             val interaction = remember { MutableInteractionSource() }
@@ -1029,6 +1066,63 @@ private fun MainBottomBar(tab: MainTab, onTab: (MainTab) -> Unit) {
                     maxLines = 1,
                 )
             }
+        }
+        if (miniPlayer && (onPrevChannel != null || onTogglePlay != null || onNextChannel != null)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (onPrevChannel != null) {
+                    PlaybackIconButton(
+                        icon = Icons.Rounded.SkipPrevious,
+                        contentDescription = "Previous",
+                        onClick = onPrevChannel,
+                    )
+                }
+                if (onTogglePlay != null) {
+                    PlaybackIconButton(
+                        icon = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (playing) "Pause" else "Play",
+                        selected = true,
+                        onClick = onTogglePlay,
+                    )
+                }
+                if (onNextChannel != null) {
+                    PlaybackIconButton(
+                        icon = Icons.Rounded.SkipNext,
+                        contentDescription = "Next",
+                        onClick = onNextChannel,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val accent = LocalAppearance.current.accent
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (focused) accent.copy(alpha = 0.22f) else if (selected) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
+        border = BorderStroke(if (focused) 2.dp else 1.dp, if (focused) accent else Color.White.copy(alpha = 0.12f)),
+        interactionSource = interaction,
+    ) {
+        Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (focused || selected) accent else Color.White,
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }
