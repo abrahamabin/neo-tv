@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -119,23 +118,32 @@ private fun matchesGenre(name: String, genre: String): Boolean {
     }
 }
 
+/** One small chip in the filter row: a group, a genre, or both "All". */
+private data class FilterChip(val label: String, val group: String, val genre: String)
+
 @Composable
-private fun GenreChips(selected: String, onSelect: (String) -> Unit) {
+private fun FilterChips(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    firstFocus: FocusRequester? = null,
+) {
     val accent = LocalAppearance.current.accent
     LazyRow(
         Modifier.fillMaxWidth().padding(top = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items(GENRES) { genre ->
-            val active = genre == selected
+        itemsIndexed(labels) { index, label ->
+            val active = index == selectedIndex
             Surface(
-                onClick = { onSelect(genre) },
+                onClick = { onSelect(index) },
+                modifier = if (index == 0 && firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier,
                 shape = RoundedCornerShape(12.dp),
                 color = if (active) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f),
                 border = BorderStroke(1.dp, if (active) accent else Color.White.copy(alpha = 0.12f)),
             ) {
                 Text(
-                    text = genre,
+                    text = label,
                     color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
@@ -216,15 +224,36 @@ fun ChannelListScreen(
     val movieMode = remember(languages) { languages.any { it.equals("English Movies", ignoreCase = true) } }
     var genre by remember { mutableStateOf("All") }
     val activeGenre = if (movieMode) genre else "All"
-    val visible = remember(channels, shownGroup, query, favorites, recent, favoritesSort, activeGenre) {
-        val base = channels.filterChannels(shownGroup, query, favorites, recent, favoritesSort)
+    // Phone filter row: All, Favorites and Recent, then movie genres in movie mode, else the channel groups.
+    val chips = remember(categories, movieMode) {
+        if (movieMode) {
+            buildList {
+                categories
+                    .filter { it.name == GROUP_ALL || it.name == GROUP_FAVORITES || it.name == GROUP_RECENT }
+                    .forEach { add(FilterChip(it.name, it.name, "All")) }
+                GENRES.drop(1).forEach { add(FilterChip(it, GROUP_ALL, it)) }
+            }
+        } else {
+            categories.map { FilterChip(it.name, it.name, "All") }
+        }
+    }
+    // A genre sorts the whole list. Favorites only mode keeps its favorites filter.
+    val genreOnly = activeGenre != "All" && !favoritesOnly
+    val effectiveGroup = if (genreOnly) GROUP_ALL else shownGroup
+    val selectedChip = if (activeGenre != "All") {
+        chips.indexOfFirst { it.genre == activeGenre }
+    } else {
+        chips.indexOfFirst { it.group == shownGroup && it.genre == "All" }
+    }
+    val visible = remember(channels, effectiveGroup, query, favorites, recent, favoritesSort, activeGenre) {
+        val base = channels.filterChannels(effectiveGroup, query, favorites, recent, favoritesSort)
         if (activeGenre == "All") base else base.filter { matchesGenre(it.name, activeGenre) }
     }
-    val numbers = remember(visible, shownGroup, numberEveryGroup, oneNumberForRepeats, numberFavorites, showChannelNumbers) {
+    val numbers = remember(visible, effectiveGroup, numberEveryGroup, oneNumberForRepeats, numberFavorites, showChannelNumbers) {
         if (!showChannelNumbers) {
             emptyMap()
-        } else if (numberEveryGroup || (shownGroup == GROUP_FAVORITES && numberFavorites)) {
-            numberChannels(visible, shownGroup, numberEveryGroup, oneNumberForRepeats, numberFavorites)
+        } else if (numberEveryGroup || (effectiveGroup == GROUP_FAVORITES && numberFavorites)) {
+            numberChannels(visible, effectiveGroup, numberEveryGroup, oneNumberForRepeats, numberFavorites)
         } else {
             emptyMap()
         }
@@ -303,13 +332,19 @@ fun ChannelListScreen(
                         .fillMaxHeight()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
-                    if (movieMode) GenreChips(activeGenre, onSelect = { genre = it })
-                    ListMeta(visible.size, shownGroup, if (channels.isEmpty()) null else error, listMeta)
+                    if (movieMode) {
+                        FilterChips(
+                            labels = GENRES,
+                            selectedIndex = GENRES.indexOf(activeGenre),
+                            onSelect = { genre = GENRES[it] },
+                        )
+                    }
+                    ListMeta(visible.size, effectiveGroup, if (channels.isEmpty()) null else error, listMeta)
                     ChannelBody(visible, channels, loading, favorites, bigLogos, logoStyle, twoLineNames, numbers, onPlay, onToggleFavorite, onHide, query = query, error = error, onRefresh = onRefresh)
                 }
             }
         } else {
-            // Phone layout: category cards in a row on the main page.
+            // Phone layout: one small chip row filters the list.
             Column(
                 Modifier
                     .fillMaxSize()
@@ -324,24 +359,16 @@ fun ChannelListScreen(
                     languages = languages,
                     onLanguageClick = { showLanguages = true },
                 )
-                Spacer(Modifier.height(8.dp))
-                LazyRow(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(categories, key = { _, c -> c.name }) { index, category ->
-                        CategoryCard(
-                            category = category,
-                            selected = shownGroup == category.name,
-                            showCount = groupCounts,
-                            onClick = { onGroupChange(category.name) },
-                            modifier = if (index == 0) Modifier.focusRequester(firstCategory) else Modifier,
-                        )
-                    }
-                }
-                if (movieMode) GenreChips(activeGenre, onSelect = { genre = it })
+                FilterChips(
+                    labels = chips.map { it.label },
+                    selectedIndex = selectedChip,
+                    onSelect = { index ->
+                        val chip = chips[index]
+                        genre = chip.genre
+                        onGroupChange(chip.group)
+                    },
+                    firstFocus = firstCategory,
+                )
                 ListMeta(visible.size, shownGroup, if (channels.isEmpty()) null else error, listMeta)
                 ChannelBody(visible, channels, loading, favorites, bigLogos, logoStyle, twoLineNames, numbers, onPlay, onToggleFavorite, onHide, query = query, error = error, onRefresh = onRefresh)
             }
@@ -737,63 +764,6 @@ private fun CategoryItem(
                     text = category.count.toString(),
                     color = if (selected || focused) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CategoryCard(
-    category: Category,
-    selected: Boolean,
-    showCount: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    Surface(
-        onClick = onClick,
-        modifier = modifier.widthIn(min = 118.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = when {
-            focused -> LocalAppearance.current.accent.copy(alpha = 0.24f)
-            selected -> LocalAppearance.current.accent.copy(alpha = 0.20f)
-            else -> Color.White.copy(alpha = 0.06f)
-        },
-        border = BorderStroke(
-            width = if (focused) 2.dp else 1.dp,
-            color = when {
-                focused -> LocalAppearance.current.accent
-                selected -> LocalAppearance.current.accent.copy(alpha = 0.75f)
-                else -> Color.White.copy(alpha = 0.12f)
-            },
-        ),
-        interactionSource = interaction,
-    ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Icon(
-                imageVector = category.icon,
-                contentDescription = null,
-                tint = if (focused || selected) LocalAppearance.current.accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = category.name,
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (showCount) {
-                Text(
-                    text = "${category.count} channels",
-                    color = if (selected || focused) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 11.sp,
-                    maxLines = 1,
                 )
             }
         }
