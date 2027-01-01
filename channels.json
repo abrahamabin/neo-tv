@@ -1,0 +1,251 @@
+{
+  "version": 1,
+  "channels": [
+    {
+      "name": "HBO Asia",
+      "url": "http://antm.dynu.net:14285/rtp/232.84.1.19:8088",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Starz",
+      "url": "http://23.237.104.27:8080/USA_STARZ/index.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Sony One Hits Action (1080p)",
+      "url": "https://5098a8b860504a3690fd2e7c0a18d68f.mediatailor.us-west-2.amazonaws.com/v1/master/ba62fe743df0fe93366eba3a257d792884136c7f/LINEAR-817-FR-SONYONEHITSACTION-LG_FR/playlist.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Sony One Hits Comedie (1080p)",
+      "url": "https://7aa9671895264ec9a384dfed1b992171.mediatailor.us-west-2.amazonaws.com/v1/master/ba62fe743df0fe93366eba3a257d792884136c7f/LINEAR-818-FR-SONYONEHITSCOMDIE-LG_FR/playlist.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "AMC Europe",
+      "url": "http://85.237.89.70:9590/uk-s/AMC-HD/index.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Universal Cinema",
+      "url": "http://45.167.1.138:8000/play/a06m",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Universal Premiere",
+      "url": "http://45.130.161.15:8000/play/a03f/index.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Lifetime Movies",
+      "url": "http://23.237.104.27:8080/USA_LMN/index.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Hallmark Movies & More",
+      "url": "https://dbrb49pjoymg4.cloudfront.net/v1/master/3fec3e5cac39a52b2132f9c66c83dae043dc17d4/prod_default_xumo-ams-aws/master.m3u8?ads.xumo_channelId=99991709",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "AXN Asia",
+      "url": "https://live.msnetworks.net/axn/master.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "SYFY",
+      "url": "http://23.237.104.106:8080/USA_SYFY/index.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "IFC",
+      "url": "http://23.237.104.106:8080/USA_IFC/index.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "DUST",
+      "url": "https://dqi7ayt2o24fn.cloudfront.net/playlist.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Charge!",
+      "url": "https://fast-channels.sinclairstoryline.com/CHARGE/index.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "BET Cinema",
+      "url": "https://jmp2.uk/plu-58af4c093a41ca9d4ecabe96.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "BET Comedy Movies",
+      "url": "https://jmp2.uk/plu-68c32d88f56983aba40052bd.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "AMC Thrillers",
+      "url": "https://amc-rushbyamc-1-us.vizio.wurl.tv/playlist.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Cinemax Hits",
+      "url": "http://23.237.104.106:8080/USA_MOREMAX/index.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Starz West",
+      "url": "http://23.237.104.106:8080/USA_STARZ_WEST/index.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "GREAT! movies",
+      "url": "https://amg01753-narrativeentert-greatmovies-samsunguk-7z6eh.amagi.tv/playlist/amg01753-narrativeentert-greatmovies-samsunguk/playlist.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "GREAT! romance",
+      "url": "https://amg01753-narrativeentert-greatchristmas-samsunguk-8atls.amagi.tv/playlist/amg01753-narrativeentert-greatchristmas-samsunguk/playlist.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "MovieSphere",
+      "url": "https://amg00353-lionsgatestudio-moviesphere-xumo-zh5u0.amagi.tv/playlist.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "MovieBox (1080p)",
+      "url": "https://cdn4.skygo.mn/live/disk1/Moviebox/DASH-FTA/Moviebox.mpd",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Movies Action",
+      "url": "https://shd-amg-fast.edgenextcdn.net/tx011/playlist.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Movies Thriller",
+      "url": "https://shd-amg-fast.edgenextcdn.net/tx012/playlist.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Paramount Movie Channel",
+      "url": "https://jmp2.uk/plu-5cb0cae7a461406ffe3f5213.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Paramount+ Picks",
+      "url": "https://jmp2.uk/plu-5ff8c708653d080007361b14.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Paramount+ with Showtime (720p)",
+      "url": "http://4.30.180.36:8420/showtime/index.m3u8?token=test",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Pluto TV Action Movies",
+      "url": "https://jmp2.uk/plu-62ea3c2e4823db00072788ed.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Pluto TV Comedy Movies",
+      "url": "https://jmp2.uk/plu-62ea3d24b8e02600071fa296.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Pluto TV Drama Movies",
+      "url": "https://jmp2.uk/plu-62bdb0bcd707b9000739d2e5.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Pluto TV Thrillers",
+      "url": "https://jmp2.uk/plu-5b4e69e08291147bd04a9fd7.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Pluto TV Westerns",
+      "url": "https://jmp2.uk/plu-5b4e94282d4ec87bdcbb87cd.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Pluto TV Horror",
+      "url": "https://jmp2.uk/plu-569546031a619b8f07ce6e25.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Pluto TV Romance",
+      "url": "https://jmp2.uk/plu-5a66795ef91fef2c7031c599.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Pluto TV Crime Movies",
+      "url": "https://jmp2.uk/plu-5f4d8594eb979c0007706de7.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "FreeTV Movies 10 Stars",
+      "url": "https://r.il.cdn-redge.media/livehls/oil/freetv/live/free_movies_10/live.livx/playlist.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "FreeTV Movies Family",
+      "url": "https://r.il.cdn-redge.media/livehls/oil/freetv/live/free_movies_family/live.livx/playlist.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "FreeTV Movies Feel Good",
+      "url": "https://r.il.cdn-redge.media/livehls/oil/freetv/live/feel_good/live.livx/playlist.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "Gravitas Movies",
+      "url": "https://d6dg3ebeih71x.cloudfront.net/Gravitas_Movies.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    },
+    {
+      "name": "The Movie Club (1080p)",
+      "url": "https://mumbai-edge.smartplaytv.in/TheMovieClub/index.m3u8",
+      "group": "Movies",
+      "language": "English Movies"
+    }
+  ]
+}

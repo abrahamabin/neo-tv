@@ -761,6 +761,7 @@ fun App() {
                                 oneNumberForRepeats = oneNumberForRepeats,
                                 numberFavorites = numberFavorites,
                                 onHide = { channel -> hideChannelWithToast(channel) },
+                                listMeta = store.listMetaText(),
                                 onPlay = { channel ->
                                     failedUrls = emptySet()
                                     playChannel(channel)

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -100,6 +101,51 @@ import kotlinx.coroutines.delay
 
 private data class Category(val name: String, val count: Int, val icon: ImageVector)
 
+private val GENRES = listOf("All", "Action", "Comedy", "Drama", "Horror", "Thriller", "Western", "Romance")
+
+/** True when a channel name matches the picked movie genre. */
+private fun matchesGenre(name: String, genre: String): Boolean {
+    if (genre == "All") return true
+    val n = name.lowercase()
+    return when (genre) {
+        "Action" -> n.contains("action")
+        "Comedy" -> n.contains("comedy")
+        "Drama" -> n.contains("drama")
+        "Horror" -> n.contains("horror")
+        "Thriller" -> n.contains("thriller")
+        "Western" -> n.contains("western")
+        "Romance" -> n.contains("romance") || n.contains("romantic")
+        else -> true
+    }
+}
+
+@Composable
+private fun GenreChips(selected: String, onSelect: (String) -> Unit) {
+    val accent = LocalAppearance.current.accent
+    LazyRow(
+        Modifier.fillMaxWidth().padding(top = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(GENRES) { genre ->
+            val active = genre == selected
+            Surface(
+                onClick = { onSelect(genre) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (active) accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f),
+                border = BorderStroke(1.dp, if (active) accent else Color.White.copy(alpha = 0.12f)),
+            ) {
+                Text(
+                    text = genre,
+                    color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
+
 private fun categoryIcon(group: String): ImageVector {
     val g = group.lowercase()
     return when {
@@ -145,6 +191,7 @@ fun ChannelListScreen(
     numberFavorites: Boolean = false,
     onHide: (Channel) -> Unit = {},
     onPlay: (Channel) -> Unit,
+    listMeta: String = "",
 ) {
     val groupNames = remember(channels) { channels.groups() }
     val categories = remember(
@@ -166,8 +213,12 @@ fun ChannelListScreen(
     }
     // When a group button is hidden, fall back to the first button that is still shown.
     val shownGroup = if (categories.any { it.name == group }) group else (categories.firstOrNull()?.name ?: GROUP_ALL)
-    val visible = remember(channels, shownGroup, query, favorites, recent, favoritesSort) {
-        channels.filterChannels(shownGroup, query, favorites, recent, favoritesSort)
+    val movieMode = remember(languages) { languages.any { it.equals("English Movies", ignoreCase = true) } }
+    var genre by remember { mutableStateOf("All") }
+    val activeGenre = if (movieMode) genre else "All"
+    val visible = remember(channels, shownGroup, query, favorites, recent, favoritesSort, activeGenre) {
+        val base = channels.filterChannels(shownGroup, query, favorites, recent, favoritesSort)
+        if (activeGenre == "All") base else base.filter { matchesGenre(it.name, activeGenre) }
     }
     val numbers = remember(visible, shownGroup, numberEveryGroup, oneNumberForRepeats, numberFavorites, showChannelNumbers) {
         if (!showChannelNumbers) {
@@ -252,7 +303,8 @@ fun ChannelListScreen(
                         .fillMaxHeight()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                 ) {
-                    ListMeta(visible.size, shownGroup, if (channels.isEmpty()) null else error)
+                    if (movieMode) GenreChips(activeGenre, onSelect = { genre = it })
+                    ListMeta(visible.size, shownGroup, if (channels.isEmpty()) null else error, listMeta)
                     ChannelBody(visible, channels, loading, favorites, bigLogos, logoStyle, twoLineNames, numbers, onPlay, onToggleFavorite, onHide, query = query, error = error, onRefresh = onRefresh)
                 }
             }
@@ -289,7 +341,8 @@ fun ChannelListScreen(
                         )
                     }
                 }
-                ListMeta(visible.size, shownGroup, if (channels.isEmpty()) null else error)
+                if (movieMode) GenreChips(activeGenre, onSelect = { genre = it })
+                ListMeta(visible.size, shownGroup, if (channels.isEmpty()) null else error, listMeta)
                 ChannelBody(visible, channels, loading, favorites, bigLogos, logoStyle, twoLineNames, numbers, onPlay, onToggleFavorite, onHide, query = query, error = error, onRefresh = onRefresh)
             }
         }
@@ -510,13 +563,20 @@ private fun RetryButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun ListMeta(count: Int, group: String, error: String?) {
+private fun ListMeta(count: Int, group: String, error: String?, listMeta: String = "") {
     Column(Modifier.padding(top = 8.dp, bottom = 2.dp)) {
         if (count > 0) {
             Text(
                 text = "$count channels · $group",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
+            )
+        }
+        if (listMeta.isNotBlank()) {
+            Text(
+                text = listMeta,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                fontSize = 11.sp,
             )
         }
         if (error != null) {

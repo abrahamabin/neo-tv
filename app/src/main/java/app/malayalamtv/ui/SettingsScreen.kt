@@ -1673,6 +1673,8 @@ private fun ChannelsSection(
     var hideDead by remember { mutableStateOf(store.hideDeadChannels) }
     // Bumped when a dead channel becomes visible again, so its red icon goes away.
     var deadTick by remember { mutableIntStateOf(0) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<String?>(null) }
     var ordered by remember(allChannels) { mutableStateOf(store.visibleChannels(allChannels)) }
     val accent = LocalAppearance.current.accent
     val context = LocalContext.current
@@ -2006,6 +2008,21 @@ private fun ChannelsSection(
                 title = "Rearrange channels",
                 caption = "Change the channel order. The app keeps this order every time it opens.",
             ) { mode = "order" }
+            ActionRow(
+                title = if (testing) "Testing all channels…" else "Test all channels",
+                caption = testResult ?: "Check every channel link now and hide the dead ones. ${store.checkedAgoText()}",
+            ) {
+                if (!testing) {
+                    testing = true
+                    testResult = null
+                    scope.launch {
+                        val (working, dead) = store.testAllChannels()
+                        testResult = "$working channels work, $dead did not answer. ${store.checkedAgoText()}"
+                        testing = false
+                        onChannelPrefsChanged()
+                    }
+                }
+            }
             ToggleRow(
                 title = "Hide channels that do not play",
                 caption = "The app tests the channel links when the playlist refreshes, and a channel that fails to play is hidden at once. On: channels that do not work are hidden, and they show in Hidden channels with a red icon. Off: all channels stay in the list, even when a link is down for now. On by default.",

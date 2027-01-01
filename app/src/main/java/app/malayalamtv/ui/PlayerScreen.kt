@@ -366,7 +366,12 @@ fun PlayerScreen(
                     buffering = true
                     retryWait += 1
                 } else if (!onFailover(channel)) {
-                    val message = "This channel could not be played (${e.errorCodeName}). It may be offline or blocked in your region."
+                    val blocked = e.errorCodeName.contains("HTTP", ignoreCase = true)
+                    val message = if (blocked) {
+                        "This channel is blocked in your region or offline (${e.errorCodeName}). Press Retry or pick another channel."
+                    } else {
+                        "This channel could not be played (${e.errorCodeName}). It may be offline. Press Retry or pick another channel."
+                    }
                     if (onAutoNext != null && store.autoNextOnFailure) {
                         failureMessage = message
                         recovering = true

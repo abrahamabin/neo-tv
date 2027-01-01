@@ -1175,6 +1175,51 @@ class ChannelStore(context: Context) {
         prefs.edit().remove(KEY_CHANNEL_RENAMES).apply()
     }
 
+    /** The remote list version, or null when no remote list is saved yet. */
+    private var listVersion: String?
+        get() = prefs.getString(KEY_LIST_VERSION, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit().putString(KEY_LIST_VERSION, value).apply()
+        }
+
+    /** Time of the last link check, in milliseconds since 1970. */
+    private val lastCheckAt: Long
+        get() = prefs.getLong(KEY_LAST_CHECK_AT, 0L)
+
+    /** "Checked 5 min ago" for the last link check. */
+    fun checkedAgoText(now: Long = System.currentTimeMillis()): String {
+        val at = lastCheckAt
+        if (at <= 0L) return "Not checked yet"
+        val minutes = ((now - at) / 60000).coerceAtLeast(0)
+        return when {
+            minutes < 1 -> "Checked just now"
+            minutes < 60 -> "Checked $minutes min ago"
+            minutes < 1440 -> "Checked ${minutes / 60} h ago"
+            else -> "Checked ${minutes / 1440} d ago"
+        }
+    }
+
+    /** "List v1 · Checked 5 min ago" for the channel list header. */
+    fun listMetaText(): String =
+        (listVersion?.let { "List v$it · " } ?: "") + checkedAgoText()
+
+    /** All remote channel rows, for fallback links. */
+    private fun remoteRows(): List<Channel> = RemoteChannels.cached(appContext).entries.flatMap { it.rows }
+
+    /** The remote channel rows for one language. */
+    private fun remoteRowsForLanguage(language: String): List<Channel> =
+        RemoteChannels.cached(appContext).rowsFor(language)
+
+    /** Tests every channel link now and returns (working, dead) counts. */
+    suspend fun testAllChannels(): Pair<Int, Int> {
+        val channels = cachedAll()
+        if (channels.isEmpty()) return 0 to 0
+        aliveCheckLock.withLock { runCatching { checkAlive(channels, force = true) } }
+        val dead = deadChannelUrls()
+        val deadCount = channels.count { it.url in dead }
+        return (channels.size - deadCount) to deadCount
+    }
+
     /**
      * Applies the viewer's settings to a loaded playlist: removes hidden channels and dead channels,
      * tidies or renames names, and uses the viewer's own order or sort.
@@ -1591,7 +1636,7 @@ class ChannelStore(context: Context) {
         val extras = extraPlaylists(language).flatMap { playlist ->
             val rows = rowsOf(playlist)
             if (playlist.knownOnly) keepKnownChannels(rows, mainRows) else rows
-        }
+        } + remoteRowsForLanguage(language)
         val tier = networkQualityTier
         return if (language == "Malayalam") {
             fun keep(channel: Channel) = !isEnglishLanguageChannel(channel) && !isHiddenInMalayalam(channel.name)
@@ -1700,6 +1745,7 @@ class ChannelStore(context: Context) {
      */
     suspend fun refreshAll(): Pair<List<Channel>, List<String>> = withContext(Dispatchers.IO) {
         updateExtraSources()
+        RemoteChannels.update(appContext, client)?.let { listVersion = it }
         val problems = ArrayList<String>()
         val rowsByPlaylist = HashMap<String, List<Channel>>()
         val otherRows = ArrayList<Channel>()
@@ -1784,7 +1830,7 @@ class ChannelStore(context: Context) {
         val key = channelMatchKey(channel.name).ifEmpty { return emptyList() }
         val dead = deadChannelUrls()
         val tier = networkQualityTier
-        val rows = (savedRows() + customRows() + builtinLinksFor(channel.name)).filter {
+        val rows = (savedRows() + customRows() + remoteRows() + builtinLinksFor(channel.name)).filter {
             it.url != channel.url && it.url !in exclude && channelMatchKey(it.name) == key
         }
         return rows.sortedWith { a, b ->
@@ -1806,7 +1852,7 @@ class ChannelStore(context: Context) {
     /** Tests all saved links of a channel again, so the list can pick a link that works. */
     suspend fun retestChannelLinks(channel: Channel) = withContext(Dispatchers.IO) {
         val key = channelMatchKey(channel.name)
-        val links = (savedRows() + customRows() + builtinLinksFor(channel.name) + listOf(channel))
+        val links = (savedRows() + customRows() + remoteRows() + builtinLinksFor(channel.name) + listOf(channel))
             .filter { it.url == channel.url || (key.isNotEmpty() && channelMatchKey(it.name) == key) }
             .distinctBy { it.url }
         if (links.isEmpty()) return@withContext
@@ -1931,7 +1977,7 @@ class ChannelStore(context: Context) {
                 }
             }
         }.awaitAll()
-        prefs.edit().putString(KEY_CHANNEL_STATUS, status.toString()).apply()
+        prefs.edit().putString(KEY_CHANNEL_STATUS, status.toString()).putLong(KEY_LAST_CHECK_AT, now).apply()
     }
 
     private fun cacheFile(id: String): File = when (id) {
@@ -2065,6 +2111,8 @@ class ChannelStore(context: Context) {
         private const val KEY_HIDE_DEAD = "hide_dead_channels"
         private const val KEY_CHANNEL_ORDER = "channel_order"
         private const val KEY_CHANNEL_STATUS = "channel_status"
+        private const val KEY_LAST_CHECK_AT = "last_check_at"
+        private const val KEY_LIST_VERSION = "channel_list_version"
         private const val KEY_LINK_CHECK_VERSION = "link_check_version"
         private const val KEY_CHANNEL_RENAMES = "channel_renames"
         private const val KEY_PLAYLIST_META = "playlist_meta"
